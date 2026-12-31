@@ -1,0 +1,5 @@
+# Upstream source provenance
+
+Bitcoin Core: https://github.com/bitcoin/bitcoin ; imported branch `master` as a source-tree snapshot, without upstream Git history. Import commit: `fd36508db2c303c59394d68288f2cbb7acc5ef89e6f6002e774f6b6279160348`. Tree verification commit: `be955ca8973487f69f5525cc1506997408f0af4a0aa444fe5e5742f126e0de87`. Path-set comparison: 3,320/3,320 paths matched at the time; this is not byte-for-byte verification of every blob. Preserve all upstream notices and MIT terms in [COPYING](COPYING).
+
+Before importing third-party code, record immutable upstream commit, exact files, license, modifications, security review, and rationale. Preserve notices. Research targets only: Monero https://github.com/monero-project/monero ; Zcash https://github.com/zcash/zcash ; Orchard https://github.com/zcash/orchard ; Halo 2 https://github.com/zcash/halo2 ; Elements https://github.com/ElementsProject/elements ; drand https://github.com/drand/drand . No assumption of compatibility or permission to copy code.
