@@ -1,4 +1,4 @@
-name: Import Bitcoin Core source
+name: One-time Bitcoin Core source import
 
 on:
   schedule:
@@ -33,10 +33,11 @@ jobs:
             --exclude='/.github/workflows/import-bitcoin-core.yml' \
             /tmp/bitcoin-core/ ./
 
-      - name: Commit imported source
+      - name: Commit imported source and remove one-time workflow
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -f .github/workflows/import-bitcoin-core.yml
           git add -A
           if git diff --cached --quiet; then
             echo "No source changes to import."
