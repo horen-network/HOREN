@@ -1,79 +1,48 @@
-Bitcoin Core integration/staging tree
-=====================================
+# HOREN
 
-https://bitcoincore.org
+HOREN is an independent Layer 1 cryptocurrency and peer-to-peer network in protocol design. This repository contains the Bitcoin Core-derived node foundation plus HOREN's protocol manifest, architecture, threat model, decision records, and validation tooling.
 
-For an immediately usable, binary version of the Bitcoin Core software, see
-https://bitcoincore.org/en/download/.
+> **Experimental protocol-design stage. Not a public HOREN testnet or mainnet. Do not use real funds.**
 
-What is Bitcoin Core?
----------------------
+## Defining requirements
 
-Bitcoin Core connects to the Bitcoin peer-to-peer network to download and fully
-validate blocks and transactions. It also includes a wallet and graphical user
-interface, which can be optionally built.
+- **Privacy by Default:** transaction privacy is the normal protocol path, not an optional wallet mode. The cryptographic construction requires research and independent review.
+- **Self-Defending Money:** owner-defined limits, step-up authorization, unusual-transfer safeguards, compromised-key containment, and recovery without a central administrator. Wallet-only checks are insufficient against a stolen signing key.
+- **Particle Redistribution Protocol (PRP):** proposed voluntary monthly redistribution to eligible registered holders. It remains disabled until opt-in, private eligibility, Sybil resistance, unbiased randomness, and economic bounds are specified and audited.
 
-Further information about Bitcoin Core is available in the [doc folder](/doc).
+## Independent protocol requirement
 
-License
--------
+HOREN must define its own genesis, network parameters, consensus, issuance, fees, addresses, transaction rules, privacy system, and wallet authorization semantics. Bitcoin Core is a node-engine starting point—not the finished HOREN protocol. Existing Bitcoin defaults must never silently become HOREN consensus decisions.
 
-Bitcoin Core is released under the terms of the MIT license. See [COPYING](COPYING) for more
-information or see https://opensource.org/license/MIT.
+## Repository map
 
-Development Process
--------------------
+- `src/`, `test/`, `doc/`, `depends/`: imported Bitcoin Core node/build/test foundation.
+- `spec/protocol.json` and `spec/protocol.schema.json`: machine-readable draft manifest and structural contract; unsettled values deliberately null.
+- `spec/test-vectors/`: requirements for future language-neutral consensus vectors.
+- `docs/architecture/`, `docs/security/`, `docs/adr/`, `docs/research/`, `docs/specification/`: architecture, threat model, decisions, research, and requirement traceability.
+- `tools/horen_spec/` and `tests/horen_spec/`: fail-closed manifest guardrails and regression tests.
 
-The `master` branch is regularly built (see `doc/build-*.md` for instructions) and tested, but it is not guaranteed to be
-completely stable. [Tags](https://github.com/bitcoin/bitcoin/tags) are created
-regularly from release branches to indicate new official, stable release versions of Bitcoin Core.
+## Validate
 
-The https://github.com/bitcoin-core/gui repository is used exclusively for the
-development of the GUI. Its master branch is identical in all monotree
-repositories. Release branches and tags do not exist, so please do not fork
-that repository unless it is for development reasons.
+Python 3.10+, no third-party dependencies:
 
-The contribution workflow is described in [CONTRIBUTING.md](CONTRIBUTING.md)
-and useful hints for developers can be found in [doc/developer-notes.md](doc/developer-notes.md).
+```bash
+python3 -m unittest discover -s tests/horen_spec -v
+python3 tools/horen_spec/validate.py spec/protocol.json
+```
 
-Testing
--------
+Passing confirms only manifest consistency and safety gates—not node implementation, cryptographic soundness, or launch readiness.
 
-Testing and code review is the bottleneck for development; we get more pull
-requests than we can review and test on short notice. Please be patient and help out by testing
-other people's pull requests, and remember this is a security-critical project where any mistake might cost people
-lots of money.
+## Upstream and licensing
 
-### Automated Testing
+The initial node source was imported from official `bitcoin/bitcoin`. Bitcoin Core is MIT-licensed. Preserve upstream notices and [COPYING](COPYING). See [UPSTREAM.md](UPSTREAM.md) before importing other code.
 
-Developers are strongly encouraged to write [unit tests](src/test/README.md) for new code, and to
-submit new unit tests for old code. Unit tests can be compiled and run
-(assuming they weren't disabled during the generation of the build system) with: `ctest`. Further details on running
-and extending unit tests can be found in [/src/test/README.md](/src/test/README.md).
+## Engineering rules
 
-There are also [regression and integration tests](/test), written
-in Python.
-These tests can be run (if the [test dependencies](/test) are installed) with: `build/test/functional/test_runner.py`
-(assuming `build` is your build directory).
+- Consensus-critical logic is deterministic, bounded, and independently testable.
+- No LLM, API, remote service, or privileged operator decides consensus validity.
+- Do not invent cryptographic primitives or introduce hidden premine/supply/admin defaults.
+- Every protocol change needs specification, threat analysis, negative tests, and review.
+- Mainnet and real-value use remain blocked until release gates pass.
 
-The CI (Continuous Integration) systems make sure that every pull request is tested on Windows, Linux, and macOS.
-The CI must pass on all commits before merge to avoid unrelated CI failures on new pull requests.
-
-### Manual Quality Assurance (QA) Testing
-
-Changes should be tested by somebody other than the developer who wrote the
-code. This is especially important for large or high-risk changes. It is useful
-to add a test plan to the pull request description if testing the changes is
-not straightforward.
-
-Translations
-------------
-
-Changes to translations as well as new translations can be submitted to
-[Bitcoin Core's Transifex page](https://explore.transifex.com/bitcoin/bitcoin/).
-
-Translations are periodically pulled from Transifex and merged into the git repository. See the
-[translation process](doc/translation_process.md) for details on how this works.
-
-**Important**: We do not accept translation changes as GitHub pull requests because the next
-pull from Transifex would automatically overwrite them again.
+Read the [architecture overview](docs/architecture/overview.md), [consensus evaluation](docs/architecture/consensus-evaluation.md), [privacy requirements](docs/architecture/privacy-requirements.md), [threat model](docs/security/threat-model.md), [PRP abuse cases](docs/security/prp-abuse-cases.md), [implementation plan](docs/development/implementation-plan.md), [CI policy](docs/development/ci-policy.md), and [protocol manifest](spec/protocol.json).
