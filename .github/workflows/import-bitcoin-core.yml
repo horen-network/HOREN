@@ -1,0 +1,49 @@
+name: Complete Bitcoin Core source import
+
+on:
+  push:
+    paths:
+      - ".github/workflows/import-bitcoin-core.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bitcoin-core-source-import
+  cancel-in-progress: false
+
+jobs:
+  complete-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Initialize SHA-256 checkout and fetch HOREN main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin main
+          git checkout -B main FETCH_HEAD
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Download official Bitcoin Core source
+        run: |
+          git clone --depth 1 https://github.com/bitcoin/bitcoin.git /tmp/bitcoin-core
+
+      - name: Reconcile all tracked upstream files, including ignored paths
+        run: |
+          rsync -a --delete \
+            --exclude='/.git' \
+            --exclude='/.github/workflows/***' \
+            /tmp/bitcoin-core/ ./
+          rm -f .github/workflows/import-bitcoin-core.yml
+          git add -f -A
+          if git diff --cached --quiet; then
+            echo "No additional source files to import."
+            exit 1
+          fi
+          git commit -m "Complete Bitcoin Core source import"
+          git push origin HEAD:main
