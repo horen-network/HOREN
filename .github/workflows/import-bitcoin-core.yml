@@ -18,8 +18,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      # HOREN's Git repository uses SHA-256 object IDs. actions/checkout currently
-      # initializes SHA-1 and therefore cannot check out this repository.
       - name: Initialize SHA-256 checkout and fetch HOREN main
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -35,11 +33,11 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/bitcoin/bitcoin.git /tmp/bitcoin-core
 
-      - name: Copy complete source tree
+      - name: Copy source tree (preserve destination Actions permissions)
         run: |
           rsync -a --delete \
             --exclude='/.git' \
-            --exclude='/.github/workflows/import-bitcoin-core.yml' \
+            --exclude='/.github/workflows/***' \
             /tmp/bitcoin-core/ ./
 
       - name: Commit imported source and remove one-time workflow
