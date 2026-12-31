@@ -15,8 +15,8 @@ HOREN must define its own genesis, network parameters, consensus, issuance, fees
 ## Repository map
 - `src/`, `test/`, `doc/`, `depends/`: imported Bitcoin Core node/build/test foundation.
 - `spec/protocol.json`: machine-readable manifest; unsettled values deliberately null.
-- `docs/architecture/`, `docs/security/`, `docs/adr/`, `docs/research/`: architecture, threat model, decisions, and research targets.
-- `tools/horen_spec/` and `tests/horen_spec/`: manifest guardrails and regression tests.
+- `docs/architecture/`, `docs/security/`, `docs/adr/`, `docs/research/`, `docs/specification/`: architecture, threat model, decisions, research, and requirement traceability.
+- `spec/protocol.schema.json` and `spec/test-vectors/`: manifest contract and future consensus-vector requirements.\n- `tools/horen_spec/` and `tests/horen_spec/`: fail-closed manifest guardrails and regression tests.
 
 ## Validate
 Python 3.10+, no third-party dependencies:
