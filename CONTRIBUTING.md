@@ -13,7 +13,7 @@ HOREN is in protocol-design and engineering-foundation work. Do not describe pla
 3. Keep unrelated changes separate and make the diff as small as practical.
 4. Respond to review feedback and update the proposal when requested.
 
-All changes to `main` go through pull requests. Only project maintainers can merge. A pull request is a proposal, not permission to change the project's direction or protocol rules.
+For the project owner's implementation work, `main` is the only working and integration branch: make verified, atomic commits directly to `main`; do not create routine implementation PRs or wait for them. If an older PR/branch contains useful changes not yet present on `main`, inspect the diff and selectively port the changes after checking tests and conflicts. Never force-push or rewrite history. External contributors may still propose changes through PRs; that does not change the maintainer's main-only workflow.
 
 ## Security-critical changes
 
@@ -26,15 +26,15 @@ All changes to `main` go through pull requests. Only project maintainers can mer
 - Separate consensus rules from mempool policy, wallet behaviour, and user-interface decisions.
 - Preserve third-party copyright and license notices. Record exact upstream revisions, files, modifications, and license compatibility for imported code.
 
-## Testing and pull-request quality
+## Testing and change quality
 
-Every pull request should include:
+Every code change should include:
 - A clear summary and motivation.
 - Exact files and behaviour changed.
 - Security, privacy, compatibility, and migration impact.
 - Tests added or updated, with exact commands and honest results.
 - Known limitations and unresolved questions.
 
-Do not report a test as passing unless it was actually run on the proposed commit. Do not merge while required checks are pending or failing.
+Do not report a test as passing unless it was actually run on the proposed commit. Do not claim verification while required checks are pending or failing. A queued runner does not prevent continued work, but it also does not count as passing evidence.
 
 See [repository governance](docs/development/repository-governance.md) and [UPSTREAM.md](UPSTREAM.md).

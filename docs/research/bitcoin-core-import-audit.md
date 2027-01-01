@@ -11,16 +11,18 @@ The finalized HOREN tree was compared by path against Bitcoin Core upstream revi
 | Measure | Result |
 |---|---:|
 | Upstream tree entries | 3,320 |
-| HOREN tree entries | 3,387 |
+| HOREN tree entries at earlier audit snapshot | 3,387 |
+| HOREN tree entries at latest 2027-01-01 recheck | 3,415 |
 | Missing upstream paths in finalized HOREN tree | 0 |
-| Additional HOREN paths | 67 (54 files, 13 directories) |
+| Additional HOREN paths at earlier snapshot | 67 (54 files, 13 directories) |
+| Additional HOREN paths at latest recheck | 95 (73 files, 22 directories) |
 | Same-path files with differing byte lengths | 4 |
 
 The four differing files are `.github/workflows/ci.yml`, `CONTRIBUTING.md`, `README.md`, and `SECURITY.md`.
 
 The initial import commit contained 3,299 entries and was missing 12 upstream blob files. Subsequent restoration brought the finalized path set to completeness. Therefore, it is inaccurate to say that the initial import itself was complete.
 
-**Conclusion:** all upstream paths were present in the finalized tree at the time of comparison. This does not prove byte-for-byte identity. Full content-hash comparison, patch review, and dependency provenance remain outstanding.
+**Conclusion:** all 3,320 upstream paths are present in the latest HOREN tree. The 11 license/author files found by recursive tree inspection were compared against their raw upstream contents and all matched exactly. The four modified same-path files were reviewed at a high level. This still does not prove byte-for-byte identity for the remaining source tree. Full content-hash comparison, complete local patch review, and dependency provenance remain outstanding.
 
 ## 2. Licensing and attribution
 
