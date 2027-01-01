@@ -544,6 +544,83 @@ mod tests {
     }
 
     #[test]
+    fn tip_extension_uses_persisted_parent_work_and_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ChainStore::open(dir.path().join("chain.redb")).unwrap();
+        let ids = [1u8, 2, 4, 5, 3];
+        let mut parent = None;
+        let mut parent_hash = Hash32::new([0; 32]);
+        for (height, id) in ids.into_iter().enumerate() {
+            let mut cumulative_work = [0u8; 32];
+            cumulative_work[31] = (height + 1) as u8;
+            let hash = Hash32::new([id; 32]);
+            store.insert_block(&BlockRecord {
+                hash,
+                parent,
+                height: height as u64,
+                cumulative_work,
+                header: vec![id],
+                body: vec![],
+            }, &[]).unwrap();
+            parent = Some(hash);
+            parent_hash = hash;
+        }
+        assert!(store.activate_tip(parent_hash).unwrap());
+
+        let body = BlockBody::new(vec![tx(1, 2)]).unwrap();
+        let mut expected_state = ChainState::default();
+        expected_state.apply_transaction(
+            &tx(1, 2), NetworkId::new([4; 16]), BlockHeight::new(5), &AlwaysAccept,
+        ).unwrap();
+        let header = header(&body, &expected_state);
+
+        let hash = validate_and_store_tip_extension(
+            &store, &header, &body, context(), 720, &FixedPow, &AlwaysAccept,
+        ).unwrap();
+
+        let tip = store.tip().unwrap().unwrap();
+        assert_eq!(tip.hash, hash);
+        assert_eq!(tip.height, 5);
+        assert_eq!(tip.cumulative_work[31], 6);
+    }
+
+    #[test]
+    fn invalid_tip_extension_does_not_change_canonical_tip() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ChainStore::open(dir.path().join("chain.redb")).unwrap();
+        let ids = [1u8, 2, 4, 5, 3];
+        let mut parent = None;
+        let mut parent_hash = Hash32::new([0; 32]);
+        for (height, id) in ids.into_iter().enumerate() {
+            let mut cumulative_work = [0u8; 32];
+            cumulative_work[31] = (height + 1) as u8;
+            let hash = Hash32::new([id; 32]);
+            store.insert_block(&BlockRecord {
+                hash,
+                parent,
+                height: height as u64,
+                cumulative_work,
+                header: vec![id],
+                body: vec![],
+            }, &[]).unwrap();
+            parent = Some(hash);
+            parent_hash = hash;
+        }
+        store.activate_tip(parent_hash).unwrap();
+
+        let body = BlockBody::new(vec![tx(1, 2)]).unwrap();
+        let bad_header = BlockHeader::new(
+            NetworkId::new([4; 16]), BlockHeight::new(5), parent_hash,
+            1_500, Hash32::new([9; 32]), Hash32::new([8; 32]),
+            PowTarget::new([0xff; 32]), 99,
+        );
+        assert!(validate_and_store_tip_extension(
+            &store, &bad_header, &body, context(), 720, &FixedPow, &AlwaysAccept,
+        ).is_err());
+        assert_eq!(store.tip().unwrap().unwrap().hash, parent_hash);
+    }
+
+    #[test]
     fn invalid_proof_fails_without_mutating_parent_state() {
         struct Reject;
         impl ProofVerifier for Reject { fn verify(&self, _: &ShieldedTransaction) -> bool { false } }
