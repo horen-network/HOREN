@@ -9,7 +9,7 @@ use horen_protocol::ShieldedTransaction;
 use horen_validation::BlockBody;
 use crate::{
     MAX_HEADERS_PER_MESSAGE, MAX_INVENTORY_ITEMS, MAX_LOCATOR_ITEMS,
-    MAX_REJECT_REASON_BYTES, MAX_TRANSACTION_BYTES,
+    MAX_BLOCK_BODY_BYTES, MAX_REJECT_REASON_BYTES, MAX_TRANSACTION_BYTES,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -209,7 +209,7 @@ impl RejectMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use horen_consensus::{BlockHeight, PowTarget};
+    use horen_consensus::PowTarget;
     use horen_primitives::{Amount, BlockHeight, NetworkId};
 
     fn header(n: u8) -> BlockHeader {
