@@ -173,6 +173,8 @@ pub enum StorageBuildError {
     Body(BodyError),
     ParentMismatch,
     InvalidGenesisParent,
+    ValidatedHeaderMismatch,
+    ValidatedBodyMismatch,
     Work(WorkError),
 }
 
@@ -194,6 +196,7 @@ pub struct ValidatedBlock {
     pub resulting_state: ChainState,
     /// Deterministic delta from the parent state, ready for ChainStore.
     pub state_changes: Vec<StateChange>,
+    validated_header: [u8; horen_consensus::HEADER_ENCODED_LEN],
 }
 
 impl ValidatedBlock {
@@ -206,6 +209,17 @@ impl ValidatedBlock {
         parent: Option<Hash32>,
         parent_cumulative_work: [u8; 32],
     ) -> Result<(BlockRecord, Vec<StateChange>), StorageBuildError> {
+        if header.encode() != self.validated_header {
+            return Err(StorageBuildError::ValidatedHeaderMismatch);
+        }
+        let body_root = body.transaction_root().map_err(StorageBuildError::Body)?;
+        if body_root != self.transaction_root || header.transaction_root() != self.transaction_root {
+            return Err(StorageBuildError::ValidatedBodyMismatch);
+        }
+        if header.state_root() != self.state_root {
+            return Err(StorageBuildError::ValidatedHeaderMismatch);
+        }
+
         let height = header.height().get();
         if height == 0 {
             if parent.is_some() || header.previous_block().as_bytes() != &[0; 32]
@@ -307,6 +321,7 @@ pub fn validate_block<P: ProofOfWork, V: ProofVerifier>(
         total_fees: next_state.accumulated_fees().units(),
         resulting_state: next_state,
         state_changes,
+        validated_header: header.encode(),
     })
 }
 
@@ -439,6 +454,24 @@ mod tests {
         assert_eq!(record.cumulative_work, expected_work);
         assert_eq!(record.parent, Some(Hash32::new([3; 32])));
         assert_eq!(changes.len(), 3);
+    }
+
+    #[test]
+    fn storage_conversion_rejects_unvalidated_header_or_body_substitution() {
+        let parent = ChainState::default();
+        let body = BlockBody::new(vec![tx(1, 2)]).unwrap();
+        let mut resulting = parent.clone();
+        resulting.apply_transaction(&tx(1, 2), NetworkId::new([4; 16]),
+            BlockHeight::new(5), &AlwaysAccept).unwrap();
+        let header = header(&body, &resulting);
+        let validated = validate_block(&header, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept).unwrap();
+        let changed_body = BlockBody::new(vec![tx(9, 8)]).unwrap();
+        let mut parent_work = [0; 32];
+        parent_work[31] = 1;
+        assert_eq!(
+            validated.into_storage_parts(&header, &changed_body, Some(Hash32::new([3; 32])), parent_work),
+            Err(StorageBuildError::ValidatedBodyMismatch)
+        );
     }
 
     #[test]
