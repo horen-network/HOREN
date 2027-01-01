@@ -427,12 +427,16 @@ mod tests {
         let header = header(&body, &resulting);
         let validated = validate_block(&header, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept).unwrap();
         assert_eq!(validated.state_changes.len(), 3);
+        let mut parent_work = [0; 32];
+        parent_work[31] = 1;
         let (record, changes) = validated.into_storage_parts(
-            &header, &body, Some(Hash32::new([3; 32])), [1; 32],
+            &header, &body, Some(Hash32::new([3; 32])), parent_work,
         ).unwrap();
+        let mut expected_work = [0; 32];
+        expected_work[31] = 2;
         assert_eq!(record.hash, Hash32::new([0; 32]));
         assert_eq!(record.height, 5);
-        assert_eq!(record.cumulative_work, [2; 32]);
+        assert_eq!(record.cumulative_work, expected_work);
         assert_eq!(record.parent, Some(Hash32::new([3; 32])));
         assert_eq!(changes.len(), 3);
     }
