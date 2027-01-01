@@ -11,12 +11,17 @@ use std::cmp::Ordering;
 
 mod chainwork;
 mod difficulty;
+mod monetary;
 
 pub use chainwork::{compare_fork_work, ChainWork, ForkChoice, WorkError};
 pub use difficulty::{
     next_pow_target, DifficultyError, WorkSample, DIFFICULTY_WINDOW,
     FUTURE_TIME_LIMIT_SECONDS, MAX_SOLVE_TIME_SECONDS, MEDIAN_TIME_WINDOW,
     TARGET_BLOCK_SECONDS,
+};
+pub use monetary::{
+    maximum_coinbase_claim, founder_vested_amount, FounderVestingSchedule,
+    MonetaryError, MonetaryParameters,
 };
 
 pub const HEADER_VERSION: u16 = 1;
