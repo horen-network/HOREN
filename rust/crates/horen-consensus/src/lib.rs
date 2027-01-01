@@ -2,8 +2,9 @@
 
 //! Experimental HOREN block-header boundary.
 //!
-//! This crate does not implement RandomX, difficulty retargeting, chain-work
-//! accumulation, persistent chain selection, or genesis construction.
+//! This crate implements the header boundary, experimental LWMA difficulty,
+//! and cumulative chain-work arithmetic. RandomX is supplied by `horen-pow`;
+//! persistent chain selection, block bodies, and genesis remain separate work.
 
 use horen_primitives::{BlockHeight, Hash32, NetworkId};
 use std::cmp::Ordering;
@@ -12,7 +13,11 @@ mod chainwork;
 mod difficulty;
 
 pub use chainwork::{compare_fork_work, ChainWork, ForkChoice, WorkError};
-pub use difficulty::{next_pow_target, DifficultyError, WorkSample, DIFFICULTY_WINDOW, FUTURE_TIME_LIMIT_SECONDS, MAX_SOLVE_TIME_SECONDS, MEDIAN_TIME_WINDOW, TARGET_BLOCK_SECONDS};
+pub use difficulty::{
+    next_pow_target, DifficultyError, WorkSample, DIFFICULTY_WINDOW,
+    FUTURE_TIME_LIMIT_SECONDS, MAX_SOLVE_TIME_SECONDS, MEDIAN_TIME_WINDOW,
+    TARGET_BLOCK_SECONDS,
+};
 
 pub const HEADER_VERSION: u16 = 1;
 pub const HEADER_ENCODED_LEN: usize = 170;
@@ -211,11 +216,13 @@ pub struct HeaderContext {
     pub adjusted_now: u64,
 }
 
-/// Proof-of-work implementation boundary. A production implementation must
-/// bind this to a pinned RandomX build and a fully specified deterministic
-/// key/seed schedule. This trait has no production implementation yet.
+/// Proof-of-work implementation boundary. The `horen-pow` crate supplies the
+/// pinned RandomX adapter and deterministic key schedule.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PowError { EngineFailure, InvalidDigestLength }
+pub enum PowError {
+    EngineFailure,
+    InvalidDigestLength,
+}
 
 pub trait ProofOfWork {
     fn digest(&self, canonical_header: &[u8]) -> Result<Hash32, PowError>;
@@ -235,8 +242,8 @@ pub enum HeaderError {
 }
 
 /// Validate contextual fields and PoW without mutating chain state.
-/// Difficulty calculation and parent-branch selection are intentionally
-/// outside this function and remain unimplemented.
+/// Difficulty calculation and parent-branch selection are supplied by the
+/// caller from the candidate branch's validated ancestry.
 pub fn validate_header<P: ProofOfWork>(
     header: &BlockHeader,
     context: HeaderContext,
@@ -271,7 +278,9 @@ pub fn validate_header<P: ProofOfWork>(
     }
 
     let encoded = header.encode();
-    let digest = pow.digest(&encoded).map_err(|_| HeaderError::ProofOfWorkFailure)?;
+    let digest = pow
+        .digest(&encoded)
+        .map_err(|_| HeaderError::ProofOfWorkFailure)?;
     if !header.target.accepts(&digest) {
         return Err(HeaderError::InvalidProofOfWork);
     }
@@ -284,6 +293,14 @@ mod tests {
     use super::*;
 
     struct FixedDigest(Hash32);
+
+    struct FailingPow;
+
+    impl ProofOfWork for FailingPow {
+        fn digest(&self, _: &[u8]) -> Result<Hash32, PowError> {
+            Err(PowError::EngineFailure)
+        }
+    }
 
     impl ProofOfWork for FixedDigest {
         fn digest(&self, _: &[u8]) -> Result<Hash32, PowError> {
@@ -371,6 +388,15 @@ mod tests {
         let (header, context) = fixture();
         let pow = FixedDigest(Hash32::new([0; 32]));
         assert_eq!(validate_header(&header, context, 720, &pow), Ok(()));
+    }
+
+    #[test]
+    fn pow_engine_failure_is_not_misclassified_as_invalid_proof() {
+        let (header, context) = fixture();
+        assert_eq!(
+            validate_header(&header, context, 720, &FailingPow),
+            Err(HeaderError::ProofOfWorkFailure)
+        );
     }
 
     #[test]
