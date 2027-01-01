@@ -9,13 +9,12 @@
 
 use blake3::Hasher;
 use horen_consensus::{
-    validate_header_hash, BlockHeader, ChainWork, HeaderContext, HeaderError, ProofOfWork,
-    WorkError,
+    next_pow_target, validate_header_hash, BlockHeader, ChainWork, DifficultyError,
+    GenesisDescriptor, GenesisDescriptorError, HeaderContext, HeaderDecodeError, HeaderError,
+    ProofOfWork, WorkSample, DIFFICULTY_WINDOW, FUTURE_TIME_LIMIT_SECONDS,
+    MEDIAN_TIME_WINDOW, WorkError,
 };
-use horen_consensus::{
-    maximum_coinbase_claim, GenesisDescriptor, GenesisDescriptorError, MonetaryError,
-    MonetaryParameters,
-};
+use horen_consensus::{maximum_coinbase_claim, MonetaryError, MonetaryParameters};
 use horen_primitives::Hash32;
 use horen_protocol::{
     ApplyError, ChainState, CoinbaseDecodeError, CoinbaseError, CoinbaseProofVerifier,
@@ -581,6 +580,115 @@ where
     })
 }
 
+/// Failure while deriving consensus header context from stored ancestry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ContextDerivationError {
+    Storage,
+    InvalidGenesisDescriptor(GenesisDescriptorError),
+    InvalidStoredHeader(HeaderDecodeError),
+    WrongGenesis,
+    InvalidAncestry,
+    Difficulty(DifficultyError),
+}
+
+/// Derive all branch-dependent header rules from the candidate's actual
+/// stored parent ancestry. The only caller-supplied environmental value is
+/// adjusted wall-clock time; network, height, parent, MTP and target are
+/// derived from the committed genesis and stored branch.
+pub fn derive_header_context(
+    store: &ChainStore,
+    candidate: &BlockHeader,
+    genesis: &GenesisDescriptor,
+    adjusted_now: u64,
+) -> Result<HeaderContext, ContextDerivationError> {
+    genesis
+        .validate()
+        .map_err(ContextDerivationError::InvalidGenesisDescriptor)?;
+
+    let mut cursor = store
+        .get_block(candidate.previous_block())
+        .map_err(|_| ContextDerivationError::Storage)?
+        .ok_or(ContextDerivationError::InvalidAncestry)?;
+    let expected_height = cursor
+        .height
+        .checked_add(1)
+        .ok_or(ContextDerivationError::InvalidAncestry)?;
+    if expected_height != candidate.height().get() {
+        return Err(ContextDerivationError::InvalidAncestry);
+    }
+
+    let mut newest_samples = Vec::with_capacity(DIFFICULTY_WINDOW + 1);
+    let mut newest_timestamps = Vec::with_capacity(MEDIAN_TIME_WINDOW);
+    let mut visited = 0usize;
+
+    loop {
+        visited = visited.checked_add(1).ok_or(ContextDerivationError::InvalidAncestry)?;
+        if visited > 100_000 {
+            return Err(ContextDerivationError::InvalidAncestry);
+        }
+
+        let decoded = BlockHeader::decode(&cursor.header)
+            .map_err(ContextDerivationError::InvalidStoredHeader)?;
+        if decoded.network_id() != genesis.network_id()
+            || decoded.height().get() != cursor.height
+            || decoded.previous_block()
+                != cursor.parent.unwrap_or_else(|| Hash32::new([0; 32]))
+        {
+            return Err(ContextDerivationError::InvalidAncestry);
+        }
+
+        if newest_samples.len() < DIFFICULTY_WINDOW + 1 {
+            newest_samples.push(WorkSample {
+                timestamp: decoded.timestamp(),
+                target: decoded.target(),
+            });
+        }
+        if newest_timestamps.len() < MEDIAN_TIME_WINDOW {
+            newest_timestamps.push(decoded.timestamp());
+        }
+
+        match cursor.parent {
+            Some(parent_hash) => {
+                let parent = store
+                    .get_block(parent_hash)
+                    .map_err(|_| ContextDerivationError::Storage)?
+                    .ok_or(ContextDerivationError::InvalidAncestry)?;
+                if parent.height.checked_add(1) != Some(cursor.height) {
+                    return Err(ContextDerivationError::InvalidAncestry);
+                }
+                cursor = parent;
+            }
+            None => {
+                if cursor.height != 0
+                    || decoded.timestamp() != genesis.timestamp()
+                    || decoded.target() != genesis.initial_target()
+                {
+                    return Err(ContextDerivationError::WrongGenesis);
+                }
+                break;
+            }
+        }
+    }
+
+    newest_samples.reverse();
+    newest_timestamps.sort_unstable();
+    let median_time_past = newest_timestamps[newest_timestamps.len() / 2];
+    let expected_target = if newest_samples.len() == DIFFICULTY_WINDOW + 1 {
+        next_pow_target(&newest_samples).map_err(ContextDerivationError::Difficulty)?
+    } else {
+        genesis.initial_target()
+    };
+
+    Ok(HeaderContext {
+        expected_network: genesis.network_id(),
+        expected_height: horen_primitives::BlockHeight::new(expected_height),
+        expected_parent: candidate.previous_block(),
+        expected_target,
+        median_time_past,
+        adjusted_now,
+    })
+}
+
 /// Outcome of validating and storing a block against its own parent branch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChainApplyOutcome {
@@ -599,6 +707,7 @@ pub enum ChainApplyError {
     MissingParent,
     InvalidParentHeight,
     NotActivated,
+    Context(ContextDerivationError),
 }
 
 impl From<StorageError> for ChainApplyError {
@@ -764,6 +873,39 @@ where
     store.insert_block(&record, &changes)?;
     let activated = store.activate_tip(hash)?;
     Ok(ChainApplyOutcome { hash, activated })
+}
+
+/// Validate and store a genesis-bound monetary block with consensus context
+/// derived internally from its actual parent branch. This is the preferred
+/// node-facing entry point: callers cannot choose the target or MTP.
+pub fn validate_and_store_block_with_derived_context<P, V, C>(
+    store: &ChainStore,
+    header: &BlockHeader,
+    body: &BlockBody,
+    adjusted_now: u64,
+    genesis: &GenesisDescriptor,
+    pow: &P,
+    proof_verifier: &V,
+    coinbase_verifier: &C,
+) -> Result<ChainApplyOutcome, ChainApplyError>
+where
+    P: ProofOfWork,
+    V: ProofVerifier,
+    C: CoinbaseProofVerifier,
+{
+    let context = derive_header_context(store, header, genesis, adjusted_now)
+        .map_err(ChainApplyError::Context)?;
+    validate_and_store_block_with_genesis(
+        store,
+        header,
+        body,
+        context,
+        FUTURE_TIME_LIMIT_SECONDS,
+        genesis,
+        pow,
+        proof_verifier,
+        coinbase_verifier,
+    )
 }
 
 /// Convenience path for a block that must extend the current canonical tip.
@@ -976,6 +1118,82 @@ mod tests {
         let state = initialize_genesis_state(&genesis_descriptor(0)).unwrap();
         assert_eq!(state.total_issued(), Amount::from_units(0));
         assert!(state.storage_entries().iter().all(|(key, _)| key.first() != Some(&0x02)));
+    }
+
+    #[test]
+    fn header_context_is_derived_from_the_stored_parent_branch() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ChainStore::open(directory.path().join("context.redb")).unwrap();
+        let genesis = genesis_descriptor(0);
+        let network = genesis.network_id();
+        let genesis_hash = Hash32::new([1; 32]);
+        let genesis_header = BlockHeader::new(
+            network,
+            horen_primitives::BlockHeight::new(0),
+            Hash32::new([0; 32]),
+            genesis.timestamp(),
+            Hash32::new([3; 32]),
+            Hash32::new([4; 32]),
+            genesis.initial_target(),
+            0,
+        );
+        store.insert_block(
+            &BlockRecord {
+                hash: genesis_hash,
+                parent: None,
+                height: 0,
+                cumulative_work: [1; 32],
+                header: genesis_header.encode().to_vec(),
+                body: Vec::new(),
+            },
+            &[],
+        ).unwrap();
+
+        let parent_hash = Hash32::new([2; 32]);
+        let parent_header = BlockHeader::new(
+            network,
+            horen_primitives::BlockHeight::new(1),
+            genesis_hash,
+            genesis.timestamp() + 120,
+            Hash32::new([5; 32]),
+            Hash32::new([6; 32]),
+            genesis.initial_target(),
+            1,
+        );
+        store.insert_block(
+            &BlockRecord {
+                hash: parent_hash,
+                parent: Some(genesis_hash),
+                height: 1,
+                cumulative_work: [2; 32],
+                header: parent_header.encode().to_vec(),
+                body: Vec::new(),
+            },
+            &[],
+        ).unwrap();
+
+        let candidate = BlockHeader::new(
+            network,
+            horen_primitives::BlockHeight::new(2),
+            parent_hash,
+            genesis.timestamp() + 240,
+            Hash32::new([7; 32]),
+            Hash32::new([8; 32]),
+            genesis.initial_target(),
+            2,
+        );
+        let context = derive_header_context(
+            &store,
+            &candidate,
+            &genesis,
+            genesis.timestamp() + 240,
+        ).unwrap();
+
+        assert_eq!(context.expected_network, network);
+        assert_eq!(context.expected_height, horen_primitives::BlockHeight::new(2));
+        assert_eq!(context.expected_parent, parent_hash);
+        assert_eq!(context.expected_target, genesis.initial_target());
+        assert_eq!(context.median_time_past, genesis.timestamp() + 120);
     }
 
     #[test]
