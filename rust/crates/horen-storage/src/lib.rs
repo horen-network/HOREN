@@ -368,6 +368,12 @@ impl ChainStore {
             canonical.insert(&block.height.to_be_bytes(), block.hash.as_bytes().as_slice()).map_err(fail)?;
         }
         meta.insert(META_TIP, candidate.as_bytes().as_slice()).map_err(fail)?;
+        drop(meta);
+        drop(state);
+        drop(canonical);
+        drop(undo);
+        drop(deltas);
+        drop(blocks);
         txn.commit().map_err(fail)?;
         Ok(true)
     }
