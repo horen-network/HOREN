@@ -2,10 +2,8 @@ name: HOREN specification checks
 
 on:
   push:
-    branches: ["**"]
-    paths: ["spec/**","tools/horen_spec/**","tests/horen_spec/**",".github/workflows/horen-spec.yml"]
+    branches: ["main"]
   pull_request:
-    paths: ["spec/**","tools/horen_spec/**","tests/horen_spec/**",".github/workflows/horen-spec.yml"]
   workflow_dispatch:
 
 permissions:
@@ -25,6 +23,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Validate workflow YAML syntax
+        run: ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.{yml,yaml}").each { |path| YAML.parse_file(path); puts "YAML syntax valid #{path}" }'
       - name: Run regression tests
         run: python -m unittest discover -s tests/horen_spec -v
       - name: Validate protocol manifest

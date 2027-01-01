@@ -17,12 +17,16 @@ on:
       - 'contrib/**'
       - 'share/**'
       - 'build-aux/**'
+      - '.github/actions/**'
+      - '.github/ci-*.py'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
       - 'configure'
       - 'autogen.sh'
       - 'Makefile.am'
       - 'vcpkg.json'
+      - '.github/actions/**'
+      - '.github/ci-*.py'
   push:
     branches:
       - '**'
@@ -37,12 +41,16 @@ on:
       - 'contrib/**'
       - 'share/**'
       - 'build-aux/**'
+      - '.github/actions/**'
+      - '.github/ci-*.py'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
       - 'configure'
       - 'autogen.sh'
       - 'Makefile.am'
       - 'vcpkg.json'
+      - '.github/actions/**'
+      - '.github/ci-*.py'
 
 concurrency:
   group: ${{ github.event_name != 'pull_request' && github.run_id || github.ref }}
