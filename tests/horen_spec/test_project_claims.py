@@ -1,0 +1,47 @@
+import json
+import re
+import unittest
+from pathlib import Path
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class ProjectClaimsTests(unittest.TestCase):
+    def test_readme_does_not_claim_launch_readiness(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8").lower()
+        self.assertIn("there is no production network", readme)
+        self.assertIn("public testnet", readme)
+        self.assertIn("github branch protection is active", readme)
+        self.assertNotIn("not currently confirmed active", readme)
+
+    def test_readme_links_resolve_to_repository_paths(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        links = re.findall(r"\[[^\]]+\]\(([^)]+)\)", readme)
+        for target in links:
+            parsed = urlsplit(target)
+            if parsed.scheme or parsed.netloc or target.startswith("#"):
+                continue
+            path = (ROOT / parsed.path).resolve()
+            with self.subTest(target=target):
+                self.assertTrue(path == ROOT or ROOT in path.parents)
+                self.assertTrue(path.exists(), f"Broken README link: {target}")
+
+    def test_machine_manifest_keeps_networks_and_prp_disabled(self):
+        manifest = json.loads((ROOT / "spec/protocol.json").read_text(encoding="utf-8"))
+        for name, network in manifest["networks"].items():
+            with self.subTest(network=name):
+                self.assertIs(network["launch_authorized"], False)
+        self.assertIs(manifest["particle_redistribution_protocol"]["enabled"], False)
+
+    def test_architecture_and_adversarial_gates_are_present(self):
+        architecture = ROOT / "docs/architecture/reference-architecture-v1.md"
+        adversarial = ROOT / "docs/security/adversarial-test-catalog.md"
+        self.assertTrue(architecture.is_file())
+        self.assertTrue(adversarial.is_file())
+        self.assertIn("not a current executable architecture", architecture.read_text(encoding="utf-8"))
+        self.assertIn("release blockers", adversarial.read_text(encoding="utf-8").lower())
+
+
+if __name__ == "__main__":
+    unittest.main()
