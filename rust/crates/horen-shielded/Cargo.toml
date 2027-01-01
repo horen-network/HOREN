@@ -1,0 +1,14 @@
+[package]
+name = "horen-shielded"
+version = "0.1.0"
+description = "HOREN Ironwood V3 shielded cryptography adapter"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+orchard = { version = "=0.17.0", default-features = false, features = ["circuit", "multicore", "std", "zeroize"] }
+rand = "=0.10.2"
+
+[lints]
+workspace = true
