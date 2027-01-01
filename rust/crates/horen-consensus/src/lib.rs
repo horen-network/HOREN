@@ -3,8 +3,9 @@
 //! Experimental HOREN block-header boundary.
 //!
 //! This crate implements the header boundary, experimental LWMA difficulty,
-//! and cumulative chain-work arithmetic. RandomX is supplied by `horen-pow`;
-//! persistent chain selection, block bodies, and genesis remain separate work.
+//! cumulative chain-work arithmetic, and a canonical parameterized genesis
+//! descriptor. RandomX is supplied by `horen-pow`; full genesis block assembly
+//! and persistent chain selection remain separate work.
 
 use horen_primitives::{BlockHeight, Hash32, NetworkId};
 use std::cmp::Ordering;
