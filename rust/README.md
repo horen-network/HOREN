@@ -5,7 +5,8 @@ This workspace is the clean implementation boundary for the independent HOREN pr
 The workspace currently contains:
 - `horen-primitives`: protocol-neutral bounded value types;
 - `horen-protocol`: an experimental shielded transaction envelope, canonical encoding/decoding, and in-memory replay/nullifier checks;
-- `horen-consensus`: an experimental 170-byte block-header codec and contextual validation boundary (no production PoW or difficulty engine).
+- `horen-consensus`: an experimental 170-byte block-header codec and contextual validation boundary (no production PoW or difficulty engine);
+- `horen-policy`: an experimental owner spending-policy evaluator for per-transaction and fixed-height periodic limits with a step-up authorization boundary.
 
 It does **not** yet contain a production proof verifier, cryptographic circuits, a complete consensus engine, genesis, network parameters, wallet keys, persistent state, P2P transport, or a complete node.
 

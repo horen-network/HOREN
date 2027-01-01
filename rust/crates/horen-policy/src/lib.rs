@@ -191,11 +191,11 @@ mod tests {
 
     impl AuthorizationVerifier for AcceptAll {
         fn verify_owner(&self, _: &OwnerPolicy, _: &SpendRequest, proof: &[u8]) -> bool {
-            proof == [1]
+            proof == &[1]
         }
 
         fn verify_step_up(&self, _: &OwnerPolicy, _: &SpendRequest, proof: &[u8]) -> bool {
-            proof == [2]
+            proof == &[2]
         }
     }
 
