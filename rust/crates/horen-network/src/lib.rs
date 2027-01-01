@@ -10,7 +10,7 @@
 use horen_primitives::{Hash32, NetworkId};
 
 mod messages;
-pub use messages::{BlockMessage, GetBlockRequest, GetHeadersRequest, HeaderBatch, InventoryItem, InventoryKind, PingMessage, RejectMessage, TransactionMessage, WireMessageError};
+pub use messages::{BlockMessage, GetBlockRequest, GetHeadersRequest, HeaderBatch, InventoryItem, InventoryKind, InventoryMessage, PingMessage, RejectMessage, TransactionMessage, WireMessageError};
 
 pub const FRAME_HEADER_LEN: usize = 32;
 pub const MAX_BLOCK_BODY_BYTES: usize = 4 * 1024 * 1024;
