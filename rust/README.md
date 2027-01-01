@@ -36,3 +36,10 @@ The RandomX verifier uses the pinned upstream implementation in light mode and i
 The storage layer records all known block headers/bodies and their validated state deltas. Canonical activation compares 256-bit cumulative work and only switches on strictly greater work. Detach and attach operations, state restoration/application, undo records, canonical height indexes and tip metadata are committed in one redb ACID write transaction. Reopening the database preserves the active chain and state.
 
 This is not yet a complete consensus chain manager: consensus validation remains outside the storage crate, and the state key/value schema is deliberately opaque until the HOREN shielded transaction and Self-Defending Money circuits are specified.
+
+
+## Block and transaction validation boundary
+
+`horen-validation` accepts only canonical v1 block bodies containing the current shielded transaction envelope. It enforces body/transaction size bounds, canonical decoding, transaction Merkle inclusion, network and expiry context, duplicate-nullifier/output rejection, proof-verifier callback success, cumulative fee overflow checks, modeled state commitment equality, header context and RandomX PoW through the supplied engine. Validation works on a cloned parent state and returns it only after every check passes.
+
+The current state commitment is an experimental BLAKE3 commitment over sorted nullifiers, output commitments and accumulated fees. It is not an authenticated note tree and does not prove value conservation. The `ProofVerifier` is an integration interface, not a production proof system. No coinbase, block subsidy, issuance or PRP is active because those economic rules are not yet specified. Therefore this is a real structural/contextual validation pipeline for the present envelope prototype, not yet a complete consensus implementation or launchable node.

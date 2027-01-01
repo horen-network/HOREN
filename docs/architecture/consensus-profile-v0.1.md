@@ -56,3 +56,12 @@ This header/PoW/difficulty layer is not a complete block validator. HOREN still 
 ## Test-network gate
 
 These parameters must be simulated under hash-rate shocks, timestamp manipulation, low-hash-rate bootstrap, reorgs, delayed key activation, and sustained miner concentration. They are not approved for mainnet. Genesis, supply and reward parameters are intentionally not invented here.
+
+
+## Experimental block-body validation extension (not frozen consensus)
+
+The Rust `horen-validation` crate currently defines a bounded canonical block body (v1), with a little-endian version/count and length-prefixed canonical shielded transaction encodings. The transaction inclusion root uses BLAKE3 with explicit `HOREN_TX_LEAF_V1`, `HOREN_TX_NODE_V1`, and `HOREN_TX_EMPTY_V1` domains. The prototype state commitment uses BLAKE3 with `HOREN_STATE_COMMITMENT_V1` over sorted nullifiers, output commitments, and accumulated fees.
+
+Block validation checks the transaction root, sequential contextual transaction application, duplicate nullifiers/output commitments, expiry/network, proof-verifier callback, fee overflow, state commitment, header context, and the supplied RandomX PoW engine. It evaluates against a cloned parent state and returns the resulting state only after all checks pass.
+
+This is a test-profile engineering boundary, not final economic or cryptographic consensus. The current transaction envelope has no real shielded proof system, the proof verifier is an interface, and the modeled state commitment is not a production authenticated note tree or value-conservation proof. Blocks currently have no coinbase/subsidy; issuance must be specified before a reward path can be activated. Mainnet parameters remain unselected.
