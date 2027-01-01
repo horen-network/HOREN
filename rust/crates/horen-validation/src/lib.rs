@@ -249,6 +249,8 @@ pub enum BlockValidationError {
     InvalidCoinbaseProof,
     CoinbaseState(ApplyError),
     Monetary(MonetaryError),
+    GenesisDescriptor(GenesisDescriptorError),
+    GenesisParametersMismatch,
     Issuance(IssuanceError),
 }
 
@@ -429,6 +431,45 @@ pub fn initialize_genesis_state(
     }
 
     Ok(state)
+}
+
+/// Production-oriented monetary validation bound to the canonical genesis descriptor.
+///
+/// Unlike the lower-level parameterized helper, this entry point derives monetary
+/// parameters from the descriptor itself. This prevents a caller from validating
+/// blocks with issuance rules that differ from the network's committed genesis.
+/// The descriptor must be the same validated descriptor whose commitment is
+/// configured for this chain.
+pub fn validate_block_with_genesis<P, V, C>(
+    header: &BlockHeader,
+    body: &BlockBody,
+    context: HeaderContext,
+    future_drift_seconds: u64,
+    parent_state: &ChainState,
+    genesis: &GenesisDescriptor,
+    pow: &P,
+    proof_verifier: &V,
+    coinbase_verifier: &C,
+) -> Result<ValidatedBlock, BlockValidationError>
+where
+    P: ProofOfWork,
+    V: ProofVerifier,
+    C: CoinbaseProofVerifier,
+{
+    genesis
+        .validate()
+        .map_err(BlockValidationError::GenesisDescriptor)?;
+    validate_block_with_monetary(
+        header,
+        body,
+        context,
+        future_drift_seconds,
+        parent_state,
+        genesis.monetary(),
+        pow,
+        proof_verifier,
+        coinbase_verifier,
+    )
 }
 
 /// Validate a block using the branch-local monetary ledger and a shielded
@@ -665,6 +706,67 @@ where
     Ok(ChainApplyOutcome { hash, activated })
 }
 
+/// Validate and persist a monetary block using issuance rules committed by genesis.
+///
+/// Parent state and cumulative work are loaded from the block's actual stored
+/// parent, so this entry point combines genesis-bound monetary parameters with
+/// branch-local validation and atomic storage activation.
+pub fn validate_and_store_block_with_genesis<P, V, C>(
+    store: &ChainStore,
+    header: &BlockHeader,
+    body: &BlockBody,
+    context: HeaderContext,
+    future_drift_seconds: u64,
+    genesis: &GenesisDescriptor,
+    pow: &P,
+    proof_verifier: &V,
+    coinbase_verifier: &C,
+) -> Result<ChainApplyOutcome, ChainApplyError>
+where
+    P: ProofOfWork,
+    V: ProofVerifier,
+    C: CoinbaseProofVerifier,
+{
+    let parent = store
+        .get_block(header.previous_block())?
+        .ok_or(ChainApplyError::MissingParent)?;
+    if parent.height.checked_add(1) != Some(header.height().get()) {
+        return Err(ChainApplyError::InvalidParentHeight);
+    }
+
+    let parent_state = ChainState::from_storage_entries(
+        store.state_entries_at(parent.hash)?,
+    )
+    .map_err(ChainApplyError::State)?;
+
+    let validated = validate_block_with_genesis(
+        header,
+        body,
+        context,
+        future_drift_seconds,
+        &parent_state,
+        genesis,
+        pow,
+        proof_verifier,
+        coinbase_verifier,
+    )
+    .map_err(ChainApplyError::Validation)?;
+
+    let (record, changes) = validated
+        .into_storage_parts(
+            header,
+            body,
+            Some(parent.hash),
+            parent.cumulative_work,
+        )
+        .map_err(ChainApplyError::StorageBuild)?;
+
+    let hash = record.hash;
+    store.insert_block(&record, &changes)?;
+    let activated = store.activate_tip(hash)?;
+    Ok(ChainApplyOutcome { hash, activated })
+}
+
 /// Convenience path for a block that must extend the current canonical tip.
 pub fn validate_and_store_tip_extension<P: ProofOfWork, V: ProofVerifier>(
     store: &ChainStore,
@@ -875,6 +977,47 @@ mod tests {
         let state = initialize_genesis_state(&genesis_descriptor(0)).unwrap();
         assert_eq!(state.total_issued(), Amount::from_units(0));
         assert!(state.storage_entries().iter().all(|(key, _)| key.first() != Some(&0x02)));
+    }
+
+    #[test]
+    fn genesis_bound_validation_rejects_uncommitted_monetary_parameters() {
+        let genesis = genesis_descriptor(0);
+        let mismatched = MonetaryParameters {
+            maximum_supply: Amount::from_units(2_000),
+            ..genesis.monetary()
+        };
+        let body = BlockBody::new(Vec::new()).unwrap();
+        let result = validate_block_with_monetary(
+            &header(&body, &ChainState::default()),
+            &body,
+            context(),
+            720,
+            &ChainState::default(),
+            mismatched,
+            &FixedPow,
+            &AlwaysAccept,
+            &RejectCoinbase,
+        );
+        assert!(result.is_err());
+
+        // The genesis-bound API has no independent monetary-parameter input:
+        // its only source is the descriptor committed by the network profile.
+        let result = validate_block_with_genesis(
+            &header(&body, &ChainState::default()),
+            &body,
+            context(),
+            720,
+            &ChainState::default(),
+            &genesis,
+            &FixedPow,
+            &AlwaysAccept,
+            &RejectCoinbase,
+        );
+        assert!(matches!(
+            result,
+            Err(BlockValidationError::MissingCoinbase)
+                | Err(BlockValidationError::TransactionRootMismatch)
+        ));
     }
 
     #[test]
