@@ -37,7 +37,7 @@ Unknown message kinds, wrong network magic/ID, wrong protocol version, invalid m
 | 11 | Transaction | Transaction relay |
 | 12 | Reject | Bounded protocol rejection reason |
 
-Only the generic frame envelope and Version payload are currently encoded/decoded by the Rust crate. Other payload schemas are reserved identifiers with limits, not yet implemented wire messages. A release must add canonical payload codecs and vectors for every enabled message before advertising support.
+The Rust crate now includes canonical codecs for GetHeaders, Headers, GetBlock, Block, Inventory/GetData entries, Transaction, Ping/Pong, and Reject payloads. Every decoder is bounded and rejects malformed or trailing data. These are serialization codecs only: there is still no complete request scheduler, response correlation, chain-sync state machine, or validator-to-network node service. A release must add protocol vectors and multi-peer integration tests before advertising support.
 
 ## Version handshake
 

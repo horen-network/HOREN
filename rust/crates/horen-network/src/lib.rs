@@ -2,13 +2,15 @@
 
 //! Canonical, bounded HOREN peer-to-peer wire framing.
 //!
-//! This crate defines message framing and the initial network/genesis
-//! handshake. It does NOT provide a socket transport, encryption, peer
-//! authentication, discovery, peer scoring, or block synchronization.
-//! Production networking should compose this codec with a reviewed transport
-//! such as rust-libp2p using Noise or TLS and a stream multiplexer.
+//! This crate defines bounded message framing, canonical payload codecs,
+//! network/genesis handshake, and a libp2p transport behaviour foundation.
+//! It does not yet implement a persistent node runtime, peer scoring, or
+//! complete block synchronization.
 
 use horen_primitives::{Hash32, NetworkId};
+
+mod messages;
+pub use messages::{BlockMessage, GetBlockRequest, GetHeadersRequest, HeaderBatch, InventoryItem, InventoryKind, PingMessage, RejectMessage, TransactionMessage, WireMessageError};
 
 pub const FRAME_HEADER_LEN: usize = 32;
 pub const MAX_BLOCK_BODY_BYTES: usize = 4 * 1024 * 1024;
@@ -102,7 +104,7 @@ impl MessageKind {
             Self::Block => 170 + MAX_BLOCK_BODY_BYTES,
             Self::Inventory | Self::GetData => 4 + MAX_INVENTORY_ITEMS * 33,
             Self::Transaction => MAX_TRANSACTION_BYTES,
-            Self::Reject => 2 + MAX_REJECT_REASON_BYTES,
+            Self::Reject => 4 + MAX_REJECT_REASON_BYTES,
         }
     }
 
@@ -242,7 +244,7 @@ pub enum HandshakeState { AwaitingVersion, AwaitingVerack, Established }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HandshakeError {
     MalformedVersion, WrongProtocolVersion, WrongNetwork, WrongGenesis,
-    ZeroNonce, SelfConnection, UnexpectedVersion, UnexpectedVerack,
+    ZeroNonce, SelfConnection, UnexpectedVersion, UnexpectedVerack, VerackBeforeSent, DuplicateLocalVerack,
 }
 
 pub struct Handshake {
@@ -250,12 +252,13 @@ pub struct Handshake {
     local_nonce: u64,
     state: HandshakeState,
     remote_version: Option<VersionMessage>,
+    local_verack_sent: bool,
 }
 
 impl Handshake {
     pub fn new(config: NetworkConfig, local_nonce: u64) -> Result<Self, HandshakeError> {
         if local_nonce == 0 { return Err(HandshakeError::ZeroNonce); }
-        Ok(Self { config, local_nonce, state: HandshakeState::AwaitingVersion, remote_version: None })
+        Ok(Self { config, local_nonce, state: HandshakeState::AwaitingVersion, remote_version: None, local_verack_sent: false })
     }
 
     pub const fn state(&self) -> HandshakeState { self.state }
@@ -275,9 +278,20 @@ impl Handshake {
         Ok(())
     }
 
-    /// Caller must send its own Verack after Version validation before accepting this acknowledgement.
+    /// Record that the local Verack frame has actually been sent. The caller
+    /// must invoke this only after the transport confirms the write.
+    pub fn mark_local_verack_sent(&mut self) -> Result<(), HandshakeError> {
+        if self.state != HandshakeState::AwaitingVerack { return Err(HandshakeError::UnexpectedVerack); }
+        if self.local_verack_sent { return Err(HandshakeError::DuplicateLocalVerack); }
+        self.local_verack_sent = true;
+        Ok(())
+    }
+
+    /// A remote acknowledgement cannot establish a session until our own
+    /// acknowledgement has been sent successfully.
     pub fn accept_verack(&mut self) -> Result<(), HandshakeError> {
         if self.state != HandshakeState::AwaitingVerack { return Err(HandshakeError::UnexpectedVerack); }
+        if !self.local_verack_sent { return Err(HandshakeError::VerackBeforeSent); }
         self.state = HandshakeState::Established;
         Ok(())
     }
@@ -359,6 +373,8 @@ mod tests {
         assert_eq!(handshake.state(), HandshakeState::AwaitingVersion);
         handshake.accept_version(version).unwrap();
         assert_eq!(handshake.state(), HandshakeState::AwaitingVerack);
+        assert_eq!(handshake.accept_verack(), Err(HandshakeError::VerackBeforeSent));
+        handshake.mark_local_verack_sent().unwrap();
         handshake.accept_verack().unwrap();
         assert_eq!(handshake.state(), HandshakeState::Established);
     }

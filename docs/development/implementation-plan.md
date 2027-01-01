@@ -87,7 +87,7 @@ This is a stage-gated plan, not a promise of a delivery date. Work must stop at 
 
 ## Stage 6 — P2P, network identity and operations
 
-**Current foundation:** horen-network defines a bounded canonical frame envelope and a strict network/genesis handshake state machine. It deliberately does not claim to provide sockets, encrypted transport, peer discovery, peer scoring, request scheduling, or chain synchronization.
+**Current foundation:** horen-network defines bounded canonical frames and payload codecs, a strict network/genesis handshake, and a libp2p TCP/QUIC behaviour with signed gossip, Identify, Ping and Kademlia. It does not yet provide a persistent node runtime, peer scoring, request scheduling, or chain synchronization.
 
 **Work**
 - Integrate the HOREN frame codec with a reviewed encrypted transport (candidate: rust-libp2p TCP/QUIC + Noise/TLS + Yamux), then implement request/response block and header sync.
