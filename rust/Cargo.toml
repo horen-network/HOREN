@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["crates/horen-primitives","crates/horen-protocol","crates/horen-consensus","crates/horen-policy","crates/horen-pow","crates/horen-storage","crates/horen-validation"]
+[workspace.package]
+edition = "2024"
+license = "MIT"
+rust-version = "1.90"
+[workspace.lints.rust]
+unsafe_code = "forbid"
+[workspace.lints.clippy]
+all = "warn"

@@ -1,0 +1,17 @@
+[package]
+name = "horen-storage"
+version = "0.1.0"
+description = "Atomic persistent block index, canonical state and work-based chain reorganization for HOREN"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+horen-primitives = { path = "../horen-primitives" }
+redb = "=5.0.1"
+
+[dev-dependencies]
+tempfile = "=3.24.0"
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "horen-pow"
+version = "0.1.0"
+description = "Pinned RandomX proof-of-work adapter for the independent HOREN node"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+[dependencies]
+horen-consensus = { path = "../horen-consensus" }
+horen-primitives = { path = "../horen-primitives" }
+randomx-rs = "=1.6.0"
+[lints]
+workspace = true
