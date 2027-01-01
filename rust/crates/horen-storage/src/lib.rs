@@ -25,9 +25,15 @@ const META_TIP: &[u8] = b"tip";
 const META_GENESIS: &[u8] = b"genesis";
 const MAX_HEADER_BYTES: usize = 256 * 1024;
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
-const MAX_CHANGES: usize = 100_000;
+// A 4 MiB block can contain just over 1,000 minimal transactions, each
+// carrying up to 64 nullifiers and 64 output commitments. Leave room for
+// coinbase outputs and issuance metadata as well.
+const MAX_CHANGES: usize = 131_072;
 const MAX_KEY_BYTES: usize = 1_024;
 const MAX_VALUE_BYTES: usize = 1_048_576;
+// Bound the aggregate encoded delta/undo record, not only each individual
+// value, so malformed callers cannot request multi-gigabyte allocations.
+const MAX_DELTA_BYTES: usize = 16 * 1024 * 1024;
 const MAX_REORG_BLOCKS: usize = 100_000;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -115,17 +121,31 @@ fn encode_changes(changes: &[StateChange]) -> Result<Vec<u8>, StorageError> {
     if changes.len() > MAX_CHANGES { return Err(StorageError("too many state changes".into())); }
     let mut seen = HashSet::with_capacity(changes.len());
     let mut out = Vec::new();
-    out.extend_from_slice(&(changes.len() as u32).to_be_bytes());
+    let mut encoded_len = 4usize;
     for change in changes {
         if change.key.is_empty() || change.key.len() > MAX_KEY_BYTES || !seen.insert(change.key.as_slice()) {
             return Err(StorageError("empty, oversized, or duplicate state key in block delta".into()));
         }
+        let change_len = 4usize
+            .checked_add(change.key.len())
+            .and_then(|length| length.checked_add(1))
+            .and_then(|length| match &change.value {
+                None => Some(length),
+                Some(value) if value.len() <= MAX_VALUE_BYTES => {
+                    length.checked_add(4)?.checked_add(value.len())
+                }
+                Some(_) => None,
+            })
+            .ok_or_else(|| StorageError("state delta entry exceeds configured bound".into()))?;
+        encoded_len = encoded_len.checked_add(change_len)
+            .filter(|length| *length <= MAX_DELTA_BYTES)
+            .ok_or_else(|| StorageError("aggregate state delta exceeds configured bound".into()))?;
+
         out.extend_from_slice(&(change.key.len() as u32).to_be_bytes());
         out.extend_from_slice(&change.key);
         match &change.value {
             None => out.push(0),
             Some(value) => {
-                if value.len() > MAX_VALUE_BYTES { return Err(StorageError("state value exceeds bound".into())); }
                 out.push(1);
                 out.extend_from_slice(&(value.len() as u32).to_be_bytes());
                 out.extend_from_slice(value);
@@ -136,6 +156,9 @@ fn encode_changes(changes: &[StateChange]) -> Result<Vec<u8>, StorageError> {
 }
 
 fn decode_changes(bytes: &[u8]) -> Result<Vec<StateChange>, StorageError> {
+    if bytes.len() > MAX_DELTA_BYTES {
+        return Err(StorageError("stored state delta exceeds aggregate bound".into()));
+    }
     let mut c = Cursor { bytes, pos: 0 };
     let count = c.u32()? as usize;
     if count > MAX_CHANGES { return Err(StorageError("stored state delta exceeds bound".into())); }
@@ -587,6 +610,37 @@ mod tests {
         assert!(store.activate_tip(b.hash).is_err());
         assert_eq!(store.tip().unwrap().unwrap().hash, a.hash);
         assert_eq!(store.get_state(b"k").unwrap(), Some(b"active".to_vec()));
+    }
+
+    #[test]
+    fn state_delta_bounds_match_block_fanout_and_aggregate_size() {
+        // More than the old 100,000-entry limit is reachable from a valid
+        // 4 MiB body containing transactions with many nullifiers/outputs.
+        let changes: Vec<StateChange> = (0..100_001usize)
+            .map(|index| StateChange {
+                key: index.to_be_bytes().to_vec(),
+                value: Some(vec![1]),
+            })
+            .collect();
+        let encoded = encode_changes(&changes).unwrap();
+        assert_eq!(decode_changes(&encoded).unwrap().len(), changes.len());
+
+        let too_many: Vec<StateChange> = (0..=MAX_CHANGES)
+            .map(|index| StateChange {
+                key: index.to_be_bytes().to_vec(),
+                value: None,
+            })
+            .collect();
+        assert!(encode_changes(&too_many).is_err());
+
+        let large_values: Vec<StateChange> = (0..17u8)
+            .map(|index| StateChange {
+                key: vec![index],
+                value: Some(vec![0; MAX_VALUE_BYTES]),
+            })
+            .collect();
+        assert!(encode_changes(&large_values).is_err());
+        assert!(decode_changes(&vec![0; MAX_DELTA_BYTES + 1]).is_err());
     }
 
     #[test]
