@@ -326,29 +326,34 @@ pub fn validate_block<P: ProofOfWork, V: ProofVerifier>(
     })
 }
 
-/// Errors from the safe active-tip extension path.
+/// Outcome of validating and storing a block against its own parent branch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChainApplyOutcome {
+    pub hash: Hash32,
+    /// True only when this block caused the canonical chain to switch to its branch.
+    pub activated: bool,
+}
+
+/// Errors from validating and storing a block.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ChainApplyError {
     Storage(StorageError),
     State(StateDecodeError),
     Validation(BlockValidationError),
     StorageBuild(StorageBuildError),
-    ParentIsNotActiveTip,
     MissingParent,
-    ActivationRejected,
+    InvalidParentHeight,
 }
 
 impl From<StorageError> for ChainApplyError {
     fn from(value: StorageError) -> Self { Self::Storage(value) }
 }
 
-/// Validate and persist a block that extends the current canonical tip.
-///
-/// Parent work and the prototype parent state are read from ChainStore rather
-/// than accepted from the caller. This deliberately rejects side-branch
-/// parents: branch-state reconstruction must be implemented before this API
-/// can safely validate competing branches.
-pub fn validate_and_store_tip_extension<P: ProofOfWork, V: ProofVerifier>(
+/// Validate and persist a block against the state and cumulative work of its
+/// actual stored parent branch. The caller cannot substitute active-tip state
+/// or parent work. The block may remain a side-branch block when its cumulative
+/// work does not exceed the current canonical tip.
+pub fn validate_and_store_block<P: ProofOfWork, V: ProofVerifier>(
     store: &ChainStore,
     header: &BlockHeader,
     body: &BlockBody,
@@ -356,18 +361,16 @@ pub fn validate_and_store_tip_extension<P: ProofOfWork, V: ProofVerifier>(
     future_drift_seconds: u64,
     pow: &P,
     proof_verifier: &V,
-) -> Result<Hash32, ChainApplyError> {
-    let tip = store.tip()?.ok_or(ChainApplyError::MissingParent)?;
-    if tip.hash != header.previous_block()
-        || tip.height.checked_add(1) != Some(header.height().get())
-    {
-        return Err(ChainApplyError::ParentIsNotActiveTip);
+) -> Result<ChainApplyOutcome, ChainApplyError> {
+    let parent = store.get_block(header.previous_block())?
+        .ok_or(ChainApplyError::MissingParent)?;
+    if parent.height.checked_add(1) != Some(header.height().get()) {
+        return Err(ChainApplyError::InvalidParentHeight);
     }
 
-    let parent = store.get_block(tip.hash)?
-        .ok_or(ChainApplyError::MissingParent)?;
-    let parent_state = ChainState::from_storage_entries(store.state_entries()?)
-        .map_err(ChainApplyError::State)?;
+    let parent_state = ChainState::from_storage_entries(
+        store.state_entries_at(parent.hash)?,
+    ).map_err(ChainApplyError::State)?;
 
     let validated = validate_block(
         header,
@@ -388,10 +391,33 @@ pub fn validate_and_store_tip_extension<P: ProofOfWork, V: ProofVerifier>(
 
     let hash = record.hash;
     store.insert_block(&record, &changes)?;
-    if !store.activate_tip(hash)? {
-        return Err(ChainApplyError::ActivationRejected);
+    let activated = store.activate_tip(hash)?;
+    Ok(ChainApplyOutcome { hash, activated })
+}
+
+/// Convenience path for a block that must extend the current canonical tip.
+pub fn validate_and_store_tip_extension<P: ProofOfWork, V: ProofVerifier>(
+    store: &ChainStore,
+    header: &BlockHeader,
+    body: &BlockBody,
+    context: HeaderContext,
+    future_drift_seconds: u64,
+    pow: &P,
+    proof_verifier: &V,
+) -> Result<Hash32, ChainApplyError> {
+    let tip = store.tip()?.ok_or(ChainApplyError::MissingParent)?;
+    if tip.hash != header.previous_block()
+        || tip.height.checked_add(1) != Some(header.height().get())
+    {
+        return Err(ChainApplyError::InvalidParentHeight);
     }
-    Ok(hash)
+    let outcome = validate_and_store_block(
+        store, header, body, context, future_drift_seconds, pow, proof_verifier,
+    )?;
+    if !outcome.activated {
+        return Err(ChainApplyError::InvalidParentHeight);
+    }
+    Ok(outcome.hash)
 }
 
 #[cfg(test)]
@@ -582,6 +608,77 @@ mod tests {
         assert_eq!(tip.hash, hash);
         assert_eq!(tip.height, 5);
         assert_eq!(tip.cumulative_work[31], 6);
+    }
+
+    #[test]
+    fn side_branch_validation_uses_its_parent_state_and_reorgs_by_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ChainStore::open(dir.path().join("chain.redb")).unwrap();
+        let genesis_hash = Hash32::new([42; 32]);
+        let mut genesis_work = [0u8; 32];
+        genesis_work[31] = 1;
+        store.insert_block(&BlockRecord {
+            hash: genesis_hash,
+            parent: None,
+            height: 0,
+            cumulative_work: genesis_work,
+            header: vec![0],
+            body: vec![],
+        }, &[]).unwrap();
+        assert!(store.activate_tip(genesis_hash).unwrap());
+
+        let body_a = BlockBody::new(vec![tx(1, 2)]).unwrap();
+        let mut state_a = ChainState::default();
+        state_a.apply_transaction(&tx(1, 2), NetworkId::new([4; 16]),
+            BlockHeight::new(5), &AlwaysAccept).unwrap();
+        let header_a = BlockHeader::new(
+            NetworkId::new([4; 16]), BlockHeight::new(1), genesis_hash, 1_500,
+            body_a.transaction_root().unwrap(), state_a.state_commitment(),
+            PowTarget::new([0xff; 32]), 1,
+        );
+        let context_a = HeaderContext {
+            expected_network: NetworkId::new([4; 16]),
+            expected_height: BlockHeight::new(1),
+            expected_parent: genesis_hash,
+            expected_target: PowTarget::new([0xff; 32]),
+            median_time_past: 1_400,
+            adjusted_now: 1_500,
+        };
+        let a = validate_and_store_block(
+            &store, &header_a, &body_a, context_a, 720, &FixedPow, &AlwaysAccept,
+        ).unwrap();
+        assert!(a.activated);
+
+        // This competing block is validated against genesis, not branch A's
+        // state. Its harder target gives it strictly more cumulative work.
+        let body_b = BlockBody::new(vec![tx(3, 4)]).unwrap();
+        let mut state_b = ChainState::default();
+        state_b.apply_transaction(&tx(3, 4), NetworkId::new([4; 16]),
+            BlockHeight::new(5), &AlwaysAccept).unwrap();
+        let harder_target = PowTarget::new([0x7f; 32]);
+        let header_b = BlockHeader::new(
+            NetworkId::new([4; 16]), BlockHeight::new(1), genesis_hash, 1_500,
+            body_b.transaction_root().unwrap(), state_b.state_commitment(),
+            harder_target, 2,
+        );
+        let context_b = HeaderContext {
+            expected_network: NetworkId::new([4; 16]),
+            expected_height: BlockHeight::new(1),
+            expected_parent: genesis_hash,
+            expected_target: harder_target,
+            median_time_past: 1_400,
+            adjusted_now: 1_500,
+        };
+        let b = validate_and_store_block(
+            &store, &header_b, &body_b, context_b, 720, &FixedPow, &AlwaysAccept,
+        ).unwrap();
+        assert!(b.activated);
+        assert_eq!(store.tip().unwrap().unwrap().hash, b.hash);
+        assert_eq!(store.canonical_hash(1).unwrap(), Some(b.hash));
+        assert_eq!(store.state_entries_at(a.hash).unwrap(),
+            state_a.storage_entries());
+        assert_eq!(store.state_entries_at(b.hash).unwrap(),
+            state_b.storage_entries());
     }
 
     #[test]

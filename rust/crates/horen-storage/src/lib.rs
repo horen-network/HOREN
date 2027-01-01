@@ -11,7 +11,7 @@
 
 use horen_primitives::Hash32;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 const BLOCKS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("blocks_v1");
@@ -390,6 +390,58 @@ impl ChainStore {
         let raw = blocks.get(hash.as_bytes().as_slice()).map_err(fail)?.ok_or_else(|| StorageError("tip block missing".into()))?;
         let block = decode_block(raw.value(), hash)?;
         Ok(Some(ChainTip { hash, height: block.height, cumulative_work: block.cumulative_work }))
+    }
+
+    /// Reconstruct the deterministic state at any stored block by replaying
+    /// its already-validated ancestor deltas from genesis. This is required
+    /// for validating side branches without accidentally using active-tip state.
+    pub fn state_entries_at(&self, block_hash: Hash32) -> Result<Vec<(Vec<u8>, Vec<u8>)>, StorageError> {
+        let txn = self.db.begin_read().map_err(fail)?;
+        let blocks = txn.open_table(BLOCKS).map_err(fail)?;
+        let deltas = txn.open_table(DELTAS).map_err(fail)?;
+
+        let raw = blocks.get(block_hash.as_bytes().as_slice()).map_err(fail)?
+            .ok_or_else(|| StorageError("state snapshot block is unknown".into()))?;
+        let mut cursor = decode_block(raw.value(), block_hash)?;
+        let mut ancestry = Vec::new();
+
+        loop {
+            ancestry.push(cursor.clone());
+            if ancestry.len() > MAX_REORG_BLOCKS {
+                return Err(StorageError("state reconstruction exceeds ancestry bound".into()));
+            }
+            match cursor.parent {
+                Some(parent_hash) => {
+                    let parent_raw = blocks.get(parent_hash.as_bytes().as_slice()).map_err(fail)?
+                        .ok_or_else(|| StorageError("state reconstruction parent is missing".into()))?;
+                    let parent = decode_block(parent_raw.value(), parent_hash)?;
+                    if parent.height.checked_add(1) != Some(cursor.height) {
+                        return Err(StorageError("state reconstruction ancestry has invalid heights".into()));
+                    }
+                    cursor = parent;
+                }
+                None => {
+                    if cursor.height != 0 {
+                        return Err(StorageError("state reconstruction root is not genesis".into()));
+                    }
+                    break;
+                }
+            }
+        }
+
+        ancestry.reverse();
+        let mut state = BTreeMap::<Vec<u8>, Vec<u8>>::new();
+        for block in ancestry {
+            let raw = deltas.get(block.hash.as_bytes().as_slice()).map_err(fail)?
+                .ok_or_else(|| StorageError("state reconstruction delta is missing".into()))?;
+            for change in decode_changes(raw.value())? {
+                match change.value {
+                    Some(value) => { state.insert(change.key, value); }
+                    None => { state.remove(&change.key); }
+                }
+            }
+        }
+        Ok(state.into_iter().collect())
     }
 
     /// Return a deterministic snapshot of the currently active state.
