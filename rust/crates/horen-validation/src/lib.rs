@@ -1,21 +1,24 @@
 #![forbid(unsafe_code)]
 
-//! Consensus validation pipeline for HOREN's current shielded-envelope
-//! prototype. This validates canonical bodies, transaction inclusion,
-//! contextual transaction rules, the modeled state commitment and header PoW.
-//!
-//! IMPORTANT: no coinbase, subsidy, issuance or mainnet economic rules are
-//! defined. Blocks in this profile contain shielded transactions only.
-//! The proof verifier must be a real, reviewed verifier in any production node.
+//! Consensus validation pipeline for HOREN's experimental shielded-envelope
+//! prototype. The pre-issuance path validates transaction-only fixture blocks;
+//! the monetary path additionally requires a shielded coinbase proof, derives
+//! subsidy from branch-local issuance, and commits reward outputs and supply
+//! state. All proof-verifier traits remain integration boundaries, not
+//! production cryptographic implementations.
 
 use blake3::Hasher;
 use horen_consensus::{
     validate_header_hash, BlockHeader, ChainWork, HeaderContext, HeaderError, ProofOfWork,
     WorkError,
 };
+use horen_consensus::{
+    maximum_coinbase_claim, MonetaryError, MonetaryParameters,
+};
 use horen_primitives::Hash32;
 use horen_protocol::{
-    ApplyError, ChainState, DecodeError, ProofVerifier, ShieldedTransaction,
+    ApplyError, ChainState, CoinbaseDecodeError, CoinbaseError, CoinbaseProofVerifier,
+    CoinbaseTransaction, DecodeError, IssuanceError, ProofVerifier, ShieldedTransaction,
     MAX_ENCODED_TRANSACTION_BYTES,
 };
 use horen_storage::{BlockRecord, ChainStore, StateChange, StorageError};
@@ -24,10 +27,12 @@ use std::collections::BTreeMap;
 
 pub const MAX_BLOCK_TRANSACTIONS: usize = 10_000;
 pub const MAX_BLOCK_BODY_BYTES: usize = 4 * 1024 * 1024;
-const BODY_VERSION: u16 = 1;
+const BODY_VERSION: u16 = 2;
+const MAX_COINBASE_OUTPUTS_BYTES: usize = horen_protocol::MAX_COINBASE_OUTPUTS * 32;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BlockBody {
+    coinbase: Option<CoinbaseTransaction>,
     transactions: Vec<ShieldedTransaction>,
 }
 
@@ -36,7 +41,7 @@ impl BlockBody {
         if transactions.len() > MAX_BLOCK_TRANSACTIONS {
             return Err(BodyError::TooManyTransactions);
         }
-        let body = Self { transactions };
+        let body = Self { coinbase: None, transactions };
         body.encode()?;
         Ok(body)
     }
@@ -45,14 +50,45 @@ impl BlockBody {
         &self.transactions
     }
 
-    /// Canonical body encoding: version, transaction count, then length-
-    /// prefixed canonical transaction encodings. All integers are LE.
+    /// Construct a block body with its mandatory shielded reward transaction.
+    /// The legacy constructor remains available for pre-issuance validation
+    /// fixtures; consensus block validation must use the monetary path.
+    pub fn new_with_coinbase(
+        coinbase: CoinbaseTransaction,
+        transactions: Vec<ShieldedTransaction>,
+    ) -> Result<Self, BodyError> {
+        if transactions.len() > MAX_BLOCK_TRANSACTIONS {
+            return Err(BodyError::TooManyTransactions);
+        }
+        let body = Self { coinbase: Some(coinbase), transactions };
+        body.encode()?;
+        Ok(body)
+    }
+
+    pub fn coinbase(&self) -> Option<&CoinbaseTransaction> {
+        self.coinbase.as_ref()
+    }
+
+
+    /// Canonical v2 body encoding: version, coinbase length and optional
+    /// coinbase bytes, transaction count, then length-prefixed transactions.
+    /// All integers are little-endian. A zero coinbase length means absent.
     pub fn encode(&self) -> Result<Vec<u8>, BodyError> {
         if self.transactions.len() > MAX_BLOCK_TRANSACTIONS {
             return Err(BodyError::TooManyTransactions);
         }
         let mut out = Vec::new();
         out.extend_from_slice(&BODY_VERSION.to_le_bytes());
+        let coinbase_bytes = self.coinbase.as_ref()
+            .map(CoinbaseTransaction::encode)
+            .transpose()
+            .map_err(BodyError::InvalidCoinbase)?;
+        let coinbase_len = coinbase_bytes.as_ref().map_or(0usize, Vec::len);
+        let coinbase_len = u32::try_from(coinbase_len).map_err(|_| BodyError::TooLarge)?;
+        out.extend_from_slice(&coinbase_len.to_le_bytes());
+        if let Some(bytes) = coinbase_bytes {
+            out.extend_from_slice(&bytes);
+        }
         out.extend_from_slice(&(self.transactions.len() as u32).to_le_bytes());
         for transaction in &self.transactions {
             let encoded = transaction.encode().map_err(BodyError::InvalidTransaction)?;
@@ -75,6 +111,16 @@ impl BlockBody {
         if version != BODY_VERSION {
             return Err(BodyError::UnsupportedVersion);
         }
+        let coinbase_len = cursor.u32()? as usize;
+        if coinbase_len > 32 + MAX_COINBASE_OUTPUTS_BYTES + horen_protocol::MAX_COINBASE_PROOF_BYTES {
+            return Err(BodyError::InvalidCoinbaseLength);
+        }
+        let coinbase = if coinbase_len == 0 {
+            None
+        } else {
+            Some(CoinbaseTransaction::decode(cursor.take(coinbase_len)?)
+                .map_err(BodyError::DecodeCoinbase)?)
+        };
         let count = cursor.u32()? as usize;
         if count > MAX_BLOCK_TRANSACTIONS {
             return Err(BodyError::TooManyTransactions);
@@ -93,21 +139,27 @@ impl BlockBody {
         if cursor.pos != bytes.len() {
             return Err(BodyError::TrailingBytes);
         }
-        Ok(Self { transactions })
+        Ok(Self { coinbase, transactions })
     }
 
     pub fn transaction_root(&self) -> Result<Hash32, BodyError> {
-        let mut level: Vec<[u8; 32]> = self
-            .transactions
-            .iter()
-            .map(|tx| {
-                let bytes = tx.encode().map_err(BodyError::InvalidTransaction)?;
-                let mut hasher = Hasher::new();
-                hasher.update(b"HOREN_TX_LEAF_V1");
-                hasher.update(&bytes);
-                Ok(*hasher.finalize().as_bytes())
-            })
-            .collect::<Result<_, BodyError>>()?;
+        let mut level: Vec<[u8; 32]> = Vec::with_capacity(
+            self.transactions.len() + if self.coinbase.is_some() { 1 } else { 0 },
+        );
+        if let Some(coinbase) = &self.coinbase {
+            let bytes = coinbase.encode().map_err(BodyError::InvalidCoinbase)?;
+            let mut hasher = Hasher::new();
+            hasher.update(b"HOREN_COINBASE_LEAF_V1");
+            hasher.update(&bytes);
+            level.push(*hasher.finalize().as_bytes());
+        }
+        for tx in &self.transactions {
+            let bytes = tx.encode().map_err(BodyError::InvalidTransaction)?;
+            let mut hasher = Hasher::new();
+            hasher.update(b"HOREN_TX_LEAF_V1");
+            hasher.update(&bytes);
+            level.push(*hasher.finalize().as_bytes());
+        }
 
         if level.is_empty() {
             let mut hasher = Hasher::new();
@@ -141,6 +193,9 @@ pub enum BodyError {
     TrailingBytes,
     InvalidTransaction(horen_protocol::TransactionError),
     DecodeTransaction(DecodeError),
+    InvalidCoinbase(CoinbaseError),
+    DecodeCoinbase(CoinbaseDecodeError),
+    InvalidCoinbaseLength,
 }
 
 struct BodyCursor<'a> {
@@ -186,6 +241,14 @@ pub enum BlockValidationError {
     Transaction(ApplyError),
     TransactionRootMismatch,
     StateRootMismatch,
+    CoinbaseRequiresMonetaryValidation,
+    MissingCoinbase,
+    CoinbaseWrongNetwork,
+    CoinbaseWrongHeight,
+    InvalidCoinbaseProof,
+    CoinbaseState(ApplyError),
+    Monetary(MonetaryError),
+    Issuance(IssuanceError),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -253,9 +316,10 @@ impl ValidatedBlock {
     }
 }
 
-/// Validate one block against a parent-state snapshot. The input state is
-/// never mutated: transactions are applied to a clone and returned only after
-/// all checks pass. The caller persists the returned state delta atomically.
+/// Pre-issuance fixture validator. It deliberately rejects bodies containing
+/// a coinbase; use validate_block_with_monetary for blocks with issuance.
+/// The input state is never mutated: transactions are applied to a clone and
+/// returned only after all checks pass. The caller persists the returned state delta atomically.
 pub fn validate_block<P: ProofOfWork, V: ProofVerifier>(
     header: &BlockHeader,
     body: &BlockBody,
@@ -265,6 +329,9 @@ pub fn validate_block<P: ProofOfWork, V: ProofVerifier>(
     pow: &P,
     proof_verifier: &V,
 ) -> Result<ValidatedBlock, BlockValidationError> {
+    if body.coinbase().is_some() {
+        return Err(BlockValidationError::CoinbaseRequiresMonetaryValidation);
+    }
     let encoded_body = body.encode().map_err(BlockValidationError::Body)?;
     if encoded_body.len() > MAX_BLOCK_BODY_BYTES {
         return Err(BlockValidationError::Body(BodyError::TooLarge));
@@ -286,6 +353,116 @@ pub fn validate_block<P: ProofOfWork, V: ProofVerifier>(
             )
             .map_err(BlockValidationError::Transaction)?;
     }
+
+    let state_root = next_state.state_commitment();
+    if state_root != header.state_root() {
+        return Err(BlockValidationError::StateRootMismatch);
+    }
+
+    let hash = validate_header_hash(header, context, future_drift_seconds, pow)
+        .map_err(BlockValidationError::Header)?;
+
+    let before: BTreeMap<Vec<u8>, Vec<u8>> = parent_state.storage_entries().into_iter().collect();
+    let after: BTreeMap<Vec<u8>, Vec<u8>> = next_state.storage_entries().into_iter().collect();
+    let mut state_changes = Vec::new();
+    for (key, value) in &after {
+        if before.get(key) != Some(value) {
+            state_changes.push(StateChange {
+                key: key.clone(),
+                value: Some(value.clone()),
+            });
+        }
+    }
+    for key in before.keys() {
+        if !after.contains_key(key) {
+            state_changes.push(StateChange {
+                key: key.clone(),
+                value: None,
+            });
+        }
+    }
+
+    Ok(ValidatedBlock {
+        hash,
+        transaction_root,
+        state_root,
+        total_fees: next_state.accumulated_fees().units(),
+        resulting_state: next_state,
+        state_changes,
+        validated_header: header.encode(),
+    })
+}
+
+/// Validate a block using the branch-local monetary ledger and a shielded
+/// coinbase proof. The coinbase proof must establish that the hidden reward
+/// outputs sum to exactly subsidy plus this block's transaction fees.
+pub fn validate_block_with_monetary<P, V, C>(
+    header: &BlockHeader,
+    body: &BlockBody,
+    context: HeaderContext,
+    future_drift_seconds: u64,
+    parent_state: &ChainState,
+    monetary: MonetaryParameters,
+    pow: &P,
+    proof_verifier: &V,
+    coinbase_verifier: &C,
+) -> Result<ValidatedBlock, BlockValidationError>
+where
+    P: ProofOfWork,
+    V: ProofVerifier,
+    C: CoinbaseProofVerifier,
+{
+    let coinbase = body.coinbase().ok_or(BlockValidationError::MissingCoinbase)?;
+    if coinbase.network_id() != context.expected_network {
+        return Err(BlockValidationError::CoinbaseWrongNetwork);
+    }
+    if coinbase.height() != header.height() {
+        return Err(BlockValidationError::CoinbaseWrongHeight);
+    }
+
+    let encoded_body = body.encode().map_err(BlockValidationError::Body)?;
+    if encoded_body.len() > MAX_BLOCK_BODY_BYTES {
+        return Err(BlockValidationError::Body(BodyError::TooLarge));
+    }
+
+    let transaction_root = body.transaction_root().map_err(BlockValidationError::Body)?;
+    if transaction_root != header.transaction_root() {
+        return Err(BlockValidationError::TransactionRootMismatch);
+    }
+
+    let mut next_state = parent_state.clone();
+    let mut block_fees = horen_primitives::Amount::from_units(0);
+    for transaction in body.transactions() {
+        next_state
+            .apply_transaction(
+                transaction,
+                context.expected_network,
+                header.height(),
+                proof_verifier,
+            )
+            .map_err(BlockValidationError::Transaction)?;
+        block_fees = block_fees
+            .checked_add(transaction.fee())
+            .ok_or(BlockValidationError::Transaction(ApplyError::FeeOverflow))?;
+    }
+
+    let subsidy = monetary
+        .block_subsidy_from_total_issued(header.height(), parent_state.total_issued())
+        .map_err(BlockValidationError::Monetary)?;
+    let expected_claim = maximum_coinbase_claim(subsidy, block_fees)
+        .map_err(BlockValidationError::Monetary)?;
+    if !coinbase_verifier.verify_coinbase(coinbase, expected_claim) {
+        return Err(BlockValidationError::InvalidCoinbaseProof);
+    }
+
+    // These updates happen only on the cloned candidate state. Any later
+    // validation error discards them without mutating the parent's state.
+    next_state
+        .apply_issuance(subsidy, monetary.maximum_supply)
+        .map_err(BlockValidationError::Issuance)?;
+    next_state
+        .apply_coinbase_outputs(coinbase.output_commitments())
+        .map_err(BlockValidationError::CoinbaseState)?;
 
     let state_root = next_state.state_commitment();
     if state_root != header.state_root() {
@@ -396,6 +573,60 @@ pub fn validate_and_store_block<P: ProofOfWork, V: ProofVerifier>(
     Ok(ChainApplyOutcome { hash, activated })
 }
 
+/// Validate and persist a monetary block against its actual stored parent
+/// branch. Issuance and coinbase outputs are included in the branch state and
+/// therefore detach/attach correctly during a reorganization.
+pub fn validate_and_store_block_with_monetary<P, V, C>(
+    store: &ChainStore,
+    header: &BlockHeader,
+    body: &BlockBody,
+    context: HeaderContext,
+    future_drift_seconds: u64,
+    monetary: MonetaryParameters,
+    pow: &P,
+    proof_verifier: &V,
+    coinbase_verifier: &C,
+) -> Result<ChainApplyOutcome, ChainApplyError>
+where
+    P: ProofOfWork,
+    V: ProofVerifier,
+    C: CoinbaseProofVerifier,
+{
+    let parent = store.get_block(header.previous_block())?
+        .ok_or(ChainApplyError::MissingParent)?;
+    if parent.height.checked_add(1) != Some(header.height().get()) {
+        return Err(ChainApplyError::InvalidParentHeight);
+    }
+
+    let parent_state = ChainState::from_storage_entries(
+        store.state_entries_at(parent.hash)?,
+    ).map_err(ChainApplyError::State)?;
+
+    let validated = validate_block_with_monetary(
+        header,
+        body,
+        context,
+        future_drift_seconds,
+        &parent_state,
+        monetary,
+        pow,
+        proof_verifier,
+        coinbase_verifier,
+    ).map_err(ChainApplyError::Validation)?;
+
+    let (record, changes) = validated.into_storage_parts(
+        header,
+        body,
+        Some(parent.hash),
+        parent.cumulative_work,
+    ).map_err(ChainApplyError::StorageBuild)?;
+
+    let hash = record.hash;
+    store.insert_block(&record, &changes)?;
+    let activated = store.activate_tip(hash)?;
+    Ok(ChainApplyOutcome { hash, activated })
+}
+
 /// Convenience path for a block that must extend the current canonical tip.
 pub fn validate_and_store_tip_extension<P: ProofOfWork, V: ProofVerifier>(
     store: &ChainStore,
@@ -438,6 +669,33 @@ mod tests {
         fn digest(&self, _: &[u8]) -> Result<Hash32, PowError> { Ok(Hash32::new([0; 32])) }
     }
 
+    struct AcceptCoinbase { expected: Amount }
+    impl CoinbaseProofVerifier for AcceptCoinbase {
+        fn verify_coinbase(
+            &self,
+            _: &CoinbaseTransaction,
+            expected_claim: Amount,
+        ) -> bool {
+            expected_claim == self.expected
+        }
+    }
+
+    struct RejectCoinbase;
+    impl CoinbaseProofVerifier for RejectCoinbase {
+        fn verify_coinbase(&self, _: &CoinbaseTransaction, _: Amount) -> bool {
+            false
+        }
+    }
+
+    fn monetary_parameters() -> MonetaryParameters {
+        MonetaryParameters {
+            maximum_supply: Amount::from_units(1_000),
+            genesis_founder_allocation: Amount::from_units(100),
+            initial_block_subsidy: Amount::from_units(100),
+            halving_interval: 10,
+        }
+    }
+
     fn tx(n: u8, o: u8) -> ShieldedTransaction {
         ShieldedTransaction::new(
             NetworkId::new([4; 16]), BlockHeight::new(5), Amount::from_units(7),
@@ -474,11 +732,141 @@ mod tests {
     }
 
     #[test]
+    fn coinbase_is_canonically_encoded_and_committed_before_regular_transactions() {
+        let coinbase = CoinbaseTransaction::new(
+            NetworkId::new([4; 16]),
+            BlockHeight::new(5),
+            vec![Hash32::new([8; 32])],
+            vec![1, 2, 3, 4],
+        ).unwrap();
+        let with_reward = BlockBody::new_with_coinbase(
+            coinbase,
+            vec![tx(1, 2)],
+        ).unwrap();
+        let without_reward = BlockBody::new(vec![tx(1, 2)]).unwrap();
+
+        assert_eq!(
+            BlockBody::decode(&with_reward.encode().unwrap()),
+            Ok(with_reward.clone())
+        );
+        assert_ne!(
+            with_reward.transaction_root().unwrap(),
+            without_reward.transaction_root().unwrap()
+        );
+    }
+
+    #[test]
+    fn legacy_validation_path_rejects_coinbase_without_monetary_rules() {
+        let coinbase = CoinbaseTransaction::new(
+            NetworkId::new([4; 16]),
+            BlockHeight::new(5),
+            vec![Hash32::new([8; 32])],
+            vec![1, 2, 3, 4],
+        ).unwrap();
+        let body = BlockBody::new_with_coinbase(coinbase, vec![tx(1, 2)]).unwrap();
+        let parent = ChainState::default();
+        let mut resulting = parent.clone();
+        resulting.apply_transaction(
+            &tx(1, 2),
+            NetworkId::new([4; 16]),
+            BlockHeight::new(5),
+            &AlwaysAccept,
+        ).unwrap();
+        let header = header(&body, &resulting);
+        assert_eq!(
+            validate_block(
+                &header, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept
+            ),
+            Err(BlockValidationError::CoinbaseRequiresMonetaryValidation)
+        );
+    }
+
+    #[test]
     fn transaction_merkle_root_is_order_sensitive_and_deterministic() {
         let a = BlockBody::new(vec![tx(1, 2), tx(3, 4)]).unwrap();
         let b = BlockBody::new(vec![tx(3, 4), tx(1, 2)]).unwrap();
         assert_eq!(a.transaction_root(), a.transaction_root());
         assert_ne!(a.transaction_root(), b.transaction_root());
+    }
+
+    #[test]
+    fn monetary_validation_checks_hidden_coinbase_claim_and_branch_supply() {
+        let network = NetworkId::new([4; 16]);
+        let monetary = monetary_parameters();
+        let mut parent = ChainState::default();
+        parent.apply_issuance(Amount::from_units(100), monetary.maximum_supply).unwrap();
+
+        let transaction = tx(1, 2);
+        let coinbase = CoinbaseTransaction::new(
+            network,
+            BlockHeight::new(5),
+            vec![Hash32::new([9; 32])],
+            vec![1, 2, 3],
+        ).unwrap();
+        let body = BlockBody::new_with_coinbase(coinbase, vec![transaction.clone()]).unwrap();
+
+        let mut resulting = parent.clone();
+        resulting.apply_transaction(&transaction, network, BlockHeight::new(5), &AlwaysAccept).unwrap();
+        resulting.apply_issuance(Amount::from_units(100), monetary.maximum_supply).unwrap();
+        resulting.apply_coinbase_outputs(&[Hash32::new([9; 32])]).unwrap();
+        let block_header = header(&body, &resulting);
+
+        let validated = validate_block_with_monetary(
+            &block_header,
+            &body,
+            context(),
+            720,
+            &parent,
+            monetary,
+            &FixedPow,
+            &AlwaysAccept,
+            &AcceptCoinbase { expected: Amount::from_units(107) },
+        ).unwrap();
+
+        assert_eq!(validated.resulting_state.total_issued(), Amount::from_units(200));
+        assert_eq!(validated.total_fees, 7);
+        assert_eq!(validated.state_root, block_header.state_root());
+        assert_eq!(parent.total_issued(), Amount::from_units(100));
+    }
+
+    #[test]
+    fn monetary_validation_rejects_bad_or_missing_coinbase_proofs_atomically() {
+        let network = NetworkId::new([4; 16]);
+        let monetary = monetary_parameters();
+        let mut parent = ChainState::default();
+        parent.apply_issuance(Amount::from_units(100), monetary.maximum_supply).unwrap();
+
+        let coinbase = CoinbaseTransaction::new(
+            network,
+            BlockHeight::new(5),
+            vec![Hash32::new([9; 32])],
+            vec![1, 2, 3],
+        ).unwrap();
+        let body = BlockBody::new_with_coinbase(coinbase, vec![tx(1, 2)]).unwrap();
+        let mut resulting = parent.clone();
+        resulting.apply_transaction(&tx(1, 2), network, BlockHeight::new(5), &AlwaysAccept).unwrap();
+        resulting.apply_issuance(Amount::from_units(100), monetary.maximum_supply).unwrap();
+        resulting.apply_coinbase_outputs(&[Hash32::new([9; 32])]).unwrap();
+        let block_header = header(&body, &resulting);
+
+        assert_eq!(
+            validate_block_with_monetary(
+                &block_header, &body, context(), 720, &parent, monetary,
+                &FixedPow, &AlwaysAccept, &RejectCoinbase,
+            ),
+            Err(BlockValidationError::InvalidCoinbaseProof)
+        );
+        assert_eq!(parent.total_issued(), Amount::from_units(100));
+        assert!(!parent.contains_output_commitment(&Hash32::new([9; 32])));
+
+        let no_coinbase = BlockBody::new(vec![tx(3, 4)]).unwrap();
+        assert_eq!(
+            validate_block_with_monetary(
+                &block_header, &no_coinbase, context(), 720, &parent, monetary,
+                &FixedPow, &AlwaysAccept, &AcceptCoinbase { expected: Amount::from_units(107) },
+            ),
+            Err(BlockValidationError::MissingCoinbase)
+        );
     }
 
     #[test]

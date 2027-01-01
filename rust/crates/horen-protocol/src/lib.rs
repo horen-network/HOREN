@@ -279,6 +279,141 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Maximum number of shielded reward outputs in one coinbase transaction.
+pub const MAX_COINBASE_OUTPUTS: usize = 64;
+
+/// Maximum encoded size of a coinbase proof.
+pub const MAX_COINBASE_PROOF_BYTES: usize = MAX_PROOF_BYTES;
+
+/// Canonical reward transaction. It intentionally exposes no amount or
+/// recipient address: the proof must establish that its shielded outputs
+/// represent exactly the public expected claim (subsidy plus block fees).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CoinbaseTransaction {
+    version: u16,
+    network_id: NetworkId,
+    height: BlockHeight,
+    output_commitments: Vec<Hash32>,
+    proof: Vec<u8>,
+}
+
+impl CoinbaseTransaction {
+    pub fn new(
+        network_id: NetworkId,
+        height: BlockHeight,
+        output_commitments: Vec<Hash32>,
+        proof: Vec<u8>,
+    ) -> Result<Self, CoinbaseError> {
+        let transaction = Self {
+            version: 1,
+            network_id,
+            height,
+            output_commitments,
+            proof,
+        };
+        transaction.validate_structure()?;
+        Ok(transaction)
+    }
+
+    pub const fn network_id(&self) -> NetworkId { self.network_id }
+    pub const fn height(&self) -> BlockHeight { self.height }
+    pub fn output_commitments(&self) -> &[Hash32] { &self.output_commitments }
+    pub fn proof(&self) -> &[u8] { &self.proof }
+
+    pub fn validate_structure(&self) -> Result<(), CoinbaseError> {
+        if self.version != 1 { return Err(CoinbaseError::UnsupportedVersion); }
+        if self.output_commitments.is_empty() { return Err(CoinbaseError::NoOutputs); }
+        if self.output_commitments.len() > MAX_COINBASE_OUTPUTS {
+            return Err(CoinbaseError::TooManyOutputs);
+        }
+        if self.proof.is_empty() { return Err(CoinbaseError::EmptyProof); }
+        if self.proof.len() > MAX_COINBASE_PROOF_BYTES {
+            return Err(CoinbaseError::ProofTooLarge);
+        }
+        let mut seen = HashSet::with_capacity(self.output_commitments.len());
+        if self.output_commitments.iter().any(|item| !seen.insert(*item)) {
+            return Err(CoinbaseError::DuplicateOutputCommitment);
+        }
+        Ok(())
+    }
+
+    /// Canonical v1 encoding. The claimed amount is deliberately not serialized.
+    pub fn encode(&self) -> Result<Vec<u8>, CoinbaseError> {
+        self.validate_structure()?;
+        let mut out = Vec::with_capacity(32 + self.output_commitments.len() * 32 + self.proof.len());
+        out.extend_from_slice(&self.version.to_le_bytes());
+        out.extend_from_slice(self.network_id.as_bytes());
+        out.extend_from_slice(&self.height.get().to_le_bytes());
+        out.extend_from_slice(&(self.output_commitments.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(self.proof.len() as u32).to_le_bytes());
+        for commitment in &self.output_commitments {
+            out.extend_from_slice(commitment.as_bytes());
+        }
+        out.extend_from_slice(&self.proof);
+        Ok(out)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, CoinbaseDecodeError> {
+        let maximum = 32 + MAX_COINBASE_OUTPUTS * 32 + MAX_COINBASE_PROOF_BYTES;
+        if bytes.len() > maximum { return Err(CoinbaseDecodeError::TooLarge); }
+        let mut cursor = Cursor { bytes, pos: 0 };
+        let version = cursor.u16().map_err(|_| CoinbaseDecodeError::Truncated)?;
+        if version != 1 { return Err(CoinbaseDecodeError::UnsupportedVersion); }
+        let network_id = NetworkId::new(cursor.array::<16>().map_err(|_| CoinbaseDecodeError::Truncated)?);
+        let height = BlockHeight::new(cursor.u64().map_err(|_| CoinbaseDecodeError::Truncated)?);
+        let count = cursor.u16().map_err(|_| CoinbaseDecodeError::Truncated)? as usize;
+        let proof_len = cursor.u32().map_err(|_| CoinbaseDecodeError::Truncated)? as usize;
+        if count == 0 || count > MAX_COINBASE_OUTPUTS {
+            return Err(CoinbaseDecodeError::InvalidOutputCount);
+        }
+        if proof_len == 0 || proof_len > MAX_COINBASE_PROOF_BYTES {
+            return Err(CoinbaseDecodeError::InvalidProofLength);
+        }
+        let mut outputs = Vec::with_capacity(count);
+        for _ in 0..count {
+            outputs.push(Hash32::new(
+                cursor.array::<32>().map_err(|_| CoinbaseDecodeError::Truncated)?
+            ));
+        }
+        let proof = cursor.take(proof_len)
+            .map_err(|_| CoinbaseDecodeError::Truncated)?.to_vec();
+        if cursor.pos != bytes.len() { return Err(CoinbaseDecodeError::TrailingBytes); }
+        let transaction = Self {
+            version, network_id, height, output_commitments: outputs, proof,
+        };
+        transaction.validate_structure().map_err(CoinbaseDecodeError::InvalidTransaction)?;
+        Ok(transaction)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CoinbaseError {
+    UnsupportedVersion,
+    NoOutputs,
+    TooManyOutputs,
+    EmptyProof,
+    ProofTooLarge,
+    DuplicateOutputCommitment,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CoinbaseDecodeError {
+    TooLarge,
+    Truncated,
+    UnsupportedVersion,
+    InvalidOutputCount,
+    InvalidProofLength,
+    TrailingBytes,
+    InvalidTransaction(CoinbaseError),
+}
+
+/// Consensus integration boundary for a reviewed shielded reward proof.
+/// Implementations must prove that the hidden output value equals the supplied
+/// expected claim; a permissive implementation is test-only.
+pub trait CoinbaseProofVerifier {
+    fn verify_coinbase(&self, transaction: &CoinbaseTransaction, expected_claim: Amount) -> bool;
+}
+
 /// Integration boundary for a reviewed HOREN proof verifier. A permissive
 /// verifier is suitable only for unit tests, never for a node.
 pub trait ProofVerifier {
@@ -465,6 +600,26 @@ impl ChainState {
         self.output_commitments.contains(commitment)
     }
 
+    /// Add validated shielded coinbase outputs after their reward proof has
+    /// been checked. This method only records commitments; it does not prove
+    /// value conservation or authorize issuance by itself.
+    pub fn apply_coinbase_outputs(
+        &mut self,
+        output_commitments: &[Hash32],
+    ) -> Result<(), ApplyError> {
+        if output_commitments.is_empty() {
+            return Err(ApplyError::NoCoinbaseOutputs);
+        }
+        let mut seen = HashSet::with_capacity(output_commitments.len());
+        if output_commitments.iter().any(|item| {
+            self.output_commitments.contains(item) || !seen.insert(*item)
+        }) {
+            return Err(ApplyError::DuplicateOutput);
+        }
+        self.output_commitments.extend(output_commitments.iter().copied());
+        Ok(())
+    }
+
     /// Apply after all structural, contextual, proof and accounting checks.
     /// Failure never partially mutates this state.
     pub fn apply_transaction<V: ProofVerifier>(
@@ -533,6 +688,7 @@ pub enum ApplyError {
     DuplicateOutput,
     FeeOverflow,
     InvalidProof,
+    NoCoinbaseOutputs,
 }
 
 #[cfg(test)]
@@ -668,6 +824,36 @@ mod tests {
             ChainState::from_storage_entries(vec![(vec![0x01].into_iter().chain([7; 32]).collect(), vec![1])]),
             Err(StateDecodeError::InvalidValue)
         );
+    }
+
+    #[test]
+    fn coinbase_transaction_hides_claim_and_round_trips_canonically() {
+        let network = NetworkId::new([6; 16]);
+        let coinbase = CoinbaseTransaction::new(
+            network,
+            BlockHeight::new(42),
+            vec![Hash32::new([3; 32]), Hash32::new([4; 32])],
+            vec![9, 8, 7],
+        ).unwrap();
+        let encoded = coinbase.encode().unwrap();
+        assert_eq!(CoinbaseTransaction::decode(&encoded), Ok(coinbase.clone()));
+        assert_eq!(encoded.len(), 32 + 2 * 32 + 3);
+        let mut trailing = encoded;
+        trailing.push(0);
+        assert_eq!(CoinbaseTransaction::decode(&trailing), Err(CoinbaseDecodeError::TrailingBytes));
+    }
+
+    #[test]
+    fn coinbase_outputs_are_unique_against_prior_state() {
+        let mut state = ChainState::default();
+        let output = Hash32::new([5; 32]);
+        assert_eq!(state.apply_coinbase_outputs(&[]), Err(ApplyError::NoCoinbaseOutputs));
+        state.apply_coinbase_outputs(&[output]).unwrap();
+        assert_eq!(
+            state.apply_coinbase_outputs(&[output]),
+            Err(ApplyError::DuplicateOutput)
+        );
+        assert!(state.contains_output_commitment(&output));
     }
 
     #[test]

@@ -1,0 +1,22 @@
+{
+  "vector_version": "0.1.0",
+  "status": "experimental_codec_fixture_not_consensus",
+  "description": "Canonical HOREN shielded coinbase envelope encoding. The reward amount and recipient address are not serialized; a production proof must bind the hidden output value to the expected subsidy plus block fees.",
+  "input": {
+    "version": 1,
+    "network_id_hex": "04040404040404040404040404040404",
+    "height": 5,
+    "output_commitments_hex": [
+      "0909090909090909090909090909090909090909090909090909090909090909"
+    ],
+    "proof_hex": "010203"
+  },
+  "encoded_hex": "01000404040404040404040404040404040405000000000000000100030000000909090909090909090909090909090909090909090909090909090909090909010203",
+  "encoded_length": 67,
+  "expected_decode": "success",
+  "notes": [
+    "The proof bytes are arbitrary codec test data, not a valid zero-knowledge proof.",
+    "The fixture does not authorize issuance or define a network genesis.",
+    "The consensus claim is supplied to the proof verifier out of band and must equal subsidy plus fees exactly."
+  ]
+}
