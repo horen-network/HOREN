@@ -67,10 +67,10 @@ A task is not complete because files were added. It is complete only when the ac
 
 ## 6. Immediate next engineering sequence
 
-1. Resolve and merge the existing foundation and hardening PRs only after their checks finish successfully.
+1. Keep owner implementation on `main`. Audit stale branches and closed PR heads against current `main`; selectively port only verified, still-missing changes. Do not merge stale divergent branches wholesale or wait for PR/runner queues.
 2. Complete source provenance for the imported tree and determine whether its full upstream CI is practical in this repository.
 3. Run a baseline configure/build/test on a clean Linux runner; record failures as baseline blockers rather than silently modifying upstream code.
-4. Turn the highest-priority unresolved decisions into ADRs with alternatives and evidence requirements.
+4. Resolve the remaining protocol decisions through explicit ADRs and executable test vectors; use the owner's standing authorization to make reasoned engineering choices, while keeping real-funds activation and mainnet launch gated.
 5. Implement the chosen state/transaction reference model only after the owner has explicitly accepted its normative rules.
 6. Do not start consensus modifications until the state model and security assumptions are approved.
 

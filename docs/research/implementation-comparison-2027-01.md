@@ -45,3 +45,45 @@ Sources: https://elementsproject.org/features/confidential-transactions ; https:
 ## Limitations
 
 This is a focused desk-research snapshot, not a full code audit, formal cryptographic review, economic analysis, or legal opinion. It does not establish that HOREN can safely combine any of these systems.
+
+
+## RandomX
+
+The upstream RandomX project is a C++11 proof-of-work implementation under BSD-3-Clause. Its documented fast mode uses about 2,080 MiB of shared memory; light mode uses about 256 MiB and is substantially slower. The upstream guidance recommends deriving the key from blockchain data, rotating it on a deterministic schedule, and introducing a delay between the key block and activation so miners cannot choose the key. The reference Monero-style schedule described upstream changes the key at heights where `height % 2048 == 64`, using the block at the preceding 2048-height boundary.
+
+**HOREN implication:** RandomX remains a candidate/prototype direction, not an approved production consensus. Before integration, HOREN must normatively define the seed/key block selection, reorg behaviour, activation height, canonical PoW input bytes, verification resource limits, and pinned upstream revision. The memory requirements also affect mobile/light-node feasibility. RandomX's design goal is to reduce specialised-hardware advantage; it is not a guarantee that ASICs cannot exist.
+
+Source: https://github.com/tevador/RandomX (README, build, license and proof-of-work guidance).
+
+## Independent Rust node architecture: Zebra
+
+Zebra is an independent Rust full-node implementation for Zcash. Its documented architecture is divided into reusable crates for chain types, consensus, networking, state, RPC, and related services. Its node persists chain state and validates the network's consensus rules rather than acting as a thin RPC client.
+
+**HOREN implication:** use the modular separation as an engineering reference: `horen-primitives`, `horen-consensus`, `horen-protocol`, `horen-state`, `horen-network`, `horen-rpc`, and wallet/miner binaries should have narrow interfaces. HOREN must not copy Zebra's Zcash rules or treat its implementation as a security audit of HOREN.
+
+Sources: https://github.com/zcashfoundation/zebra ; https://zebra.zfnd.org/internal/zebrad/index.html
+
+## Integrated Rust base-layer architecture: Tari
+
+Tari's repository describes a Rust implementation containing its base-layer blockchain, consensus rules, P2P stack, node, wallet, miner, and gRPC-facing applications.
+
+**HOREN implication:** study how a protocol repository separates node operation, wallet signing, mining, and application APIs while maintaining a shared protocol implementation. The existence of these components is a useful integration model, not evidence that HOREN's own cryptographic or economic choices are correct.
+
+Source: https://github.com/tari-project/tari
+
+## P2P propagation: rust-libp2p Gossipsub
+
+The rust-libp2p Gossipsub implementation uses a bounded-degree mesh for message propagation and gossip metadata for peer coordination. The protocol specification explicitly treats Gossipsub as a pub/sub routing layer; it does not define blockchain consensus, block validity, fork choice, or durable block retrieval.
+
+**HOREN implication:** Gossipsub may be evaluated for bounded transaction/block announcements, but HOREN still needs authenticated peer identity, request-response block/transaction retrieval, sync rules, rate limits, peer scoring, anti-eclipse strategy, and deterministic validation outside the networking layer. Gossip acceptance must never imply consensus acceptance.
+
+Sources: https://github.com/libp2p/rust-libp2p ; https://github.com/libp2p/specs/tree/master/pubsub/gossipsub ; https://docs.rs/libp2p/latest/libp2p/gossipsub/
+
+## Updated engineering conclusions
+
+1. Build the independent node as a modular Rust workspace; keep the legacy C++ tree isolated and preserve its provenance.
+2. Treat RandomX as a separately pinned native dependency behind a narrow PoW interface. Do not implement an unreviewed imitation of the algorithm in Rust.
+3. Separate block announcements from block retrieval and consensus validation. P2P protocols are transport/availability mechanisms, not validity rules.
+4. Design persistent chain state and reorganisation support before wiring transaction acceptance into a running node; the current in-memory sets are only test scaffolding.
+5. Keep wallet authorization, node consensus, and RPC presentation as separate trust domains.
+6. None of these comparisons closes the unresolved privacy circuit, issuance, PRP, or recovery design gates.
