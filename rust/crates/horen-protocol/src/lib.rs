@@ -347,6 +347,10 @@ impl ChainState {
             }
         }
 
+        if !fees_seen && (!seen_nullifiers.is_empty() || !seen_outputs.is_empty()) {
+            return Err(StateDecodeError::InvalidValue);
+        }
+
         state.spent_nullifiers = seen_nullifiers;
         state.output_commitments = seen_outputs;
         Ok(state)
@@ -613,6 +617,10 @@ mod tests {
         assert_eq!(
             ChainState::from_storage_entries(vec![(vec![0xff], vec![1])]),
             Err(StateDecodeError::InvalidKey)
+        );
+        assert_eq!(
+            ChainState::from_storage_entries(vec![(vec![0x01].into_iter().chain([7; 32]).collect(), vec![1])]),
+            Err(StateDecodeError::InvalidValue)
         );
     }
 
