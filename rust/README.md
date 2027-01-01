@@ -5,10 +5,14 @@ This workspace is the clean implementation boundary for the independent HOREN pr
 The workspace currently contains:
 - `horen-primitives`: protocol-neutral bounded value types;
 - `horen-protocol`: an experimental shielded transaction envelope, canonical encoding/decoding, and in-memory replay/nullifier checks;
-- `horen-consensus`: an experimental 170-byte block-header codec and contextual validation boundary (no production PoW or difficulty engine);
-- `horen-policy`: an experimental owner spending-policy evaluator for per-transaction and fixed-height periodic limits with a step-up authorization boundary.
+- `horen-consensus`: an experimental block-header codec, contextual header boundary, LWMA difficulty and cumulative chain-work arithmetic;
+- `horen-policy`: an experimental owner spending-policy evaluator with a step-up authorization boundary;
+- `horen-pow`: a pinned upstream RandomX verifier and delayed, candidate-branch-relative key schedule;
+- `horen-storage`: a redb-backed persistent block index, canonical height index, generic state key/value store, per-block undo data, and atomic strictly-higher-work reorganization.
 
-It does **not** yet contain a production proof verifier, cryptographic circuits, a complete consensus engine, genesis, network parameters, wallet keys, persistent state, P2P transport, or a complete node.
+`horen-storage` is a persistence and chain-transition component, not a block validator. Its caller must validate the full block, RandomX proof, transaction body, proofs, value conservation, and state delta before calling `insert_block`. Its state values are opaque bytes: authenticated UTXO/nullifier semantics and their consensus root are not yet implemented. No P2P node, production proof verifier, wallet, issuance, genesis parameters, or public testnet exists.
+
+The workspace uses Rust 1.90 because the selected stable redb 5.0.1 release requires that MSRV. The dependency is pure Rust and dual-licensed MIT OR Apache-2.0.
 
 Do not use the legacy C++ daemon as a HOREN node. No Bitcoin consensus, chain identity, transaction serialization, or address format is normative for HOREN.
 
@@ -22,17 +26,12 @@ cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D war
 
 Unsafe Rust is forbidden workspace-wide. Any future FFI boundary must be isolated in a dedicated crate with an explicit safety case and tests.
 
+## RandomX, difficulty and chain work
 
-## RandomX and proof of work
+The RandomX verifier uses the pinned upstream implementation in light mode and includes an upstream known-answer test. The current delayed key schedule and LWMA parameters are experimental test-network candidates, not frozen mainnet consensus.
 
-`horen-pow` wraps the pinned upstream RandomX implementation through
-`randomx-rs`. The verifier uses light mode and includes an upstream
-known-answer test. The delayed key schedule and genesis bootstrap key are
-documented in `docs/architecture/consensus-profile-v0.1.md`.
+## Persistent chain storage
 
-## Difficulty and chain work
+The storage layer records all known block headers/bodies and their validated state deltas. Canonical activation compares 256-bit cumulative work and only switches on strictly greater work. Detach and attach operations, state restoration/application, undo records, canonical height indexes and tip metadata are committed in one redb ACID write transaction. Reopening the database preserves the active chain and state.
 
-`horen-consensus` now contains an experimental single-algorithm LWMA
-difficulty function (60-block window, 120-second target) and exact 256-bit
-cumulative work accounting. Equal-work forks do not force a reorganization.
-These parameters remain test-network candidates pending simulation and review.
+This is not yet a complete consensus chain manager: consensus validation remains outside the storage crate, and the state key/value schema is deliberately opaque until the HOREN shielded transaction and Self-Defending Money circuits are specified.

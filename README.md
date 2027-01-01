@@ -24,6 +24,8 @@ PRP is a proposed, voluntary redistribution mechanism for participating holders.
 
 The prototype direction is permissionless RandomX-based Proof of Work and a shielded note-based UTXO model. These are architecture decisions for research and prototype work, not mainnet security approvals.
 
+The experimental Rust workspace now includes RandomX verification primitives, a candidate LWMA difficulty function, cumulative-work arithmetic, and a redb-backed persistence layer with atomic branch state transitions. The storage layer assumes callers have already fully validated blocks and state deltas; it is not yet a complete validating node.
+
 The exact difficulty and fork-choice rules, cryptographic circuits and parameters, genesis, issuance, supply, fees, recovery thresholds, P2P identity, and PRP economics remain open. No inherited Bitcoin defaults fill these gaps. A feature is not implemented merely because it appears in a design document.
 
 ## Repository guide
@@ -43,7 +45,8 @@ The exact difficulty and fork-choice rules, cryptographic circuits and parameter
 | `docs/development/legacy-bitcoin-core-reference-map.md` | Navigation map for auditing and isolating the legacy Bitcoin Core-derived C++ tree |
 | `src/`, `test/`, `depends/` | Legacy Bitcoin Core-derived source and build foundation; not an HOREN protocol node |
 | `rust/crates/horen-pow` | Pinned upstream RandomX verifier and delayed branch-relative key schedule |
-| `rust/` | Independent Rust workspace with bounded primitives, experimental shielded transaction/state logic, a block-header boundary, and owner spending-policy evaluator, LWMA difficulty and cumulative chain-work primitives; not yet a full node |
+| `rust/crates/horen-storage` | Experimental persistent block index, state journal, undo records, and atomic work-based reorg |
+| `rust/` | Independent Rust workspace; not yet a full node |
 | `tools/horen_spec/`, `tests/horen_spec/` | Manifest validator and regression tests |
 
 ## Validate the current specification
