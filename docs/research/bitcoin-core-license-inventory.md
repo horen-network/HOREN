@@ -4,21 +4,21 @@
 
 ## Provenance and inherited identity
 
-`UPSTREAM.md` records reconstructed Bitcoin Core revision `bc8779d0269c3da882cbc0da8910e1eac7d98080`, but the original importer did not record an immutable source revision. The latest recursive-tree comparison found 3,320 upstream entries, 3,415 HOREN entries, zero missing upstream paths and 95 additional HOREN entries (73 files, 22 directories). Four same-path files differ and have been inspected. The 11 license/author files discovered in the upstream tree match the upstream raw contents exactly. This is path completeness and notice preservation, not a whole-tree content-hash or complete legal audit.
+`UPSTREAM.md` records reconstructed Bitcoin Core revision `bc8779d0269c3da882cbc0da8910e1eac7d98080`, but the original importer did not record an immutable source revision. The latest recursive-tree comparison found 3,320 upstream entries, 3,416 HOREN entries, zero missing upstream paths and 96 additional HOREN entries (74 files, 22 directories). Four same-path files differ and have been inspected. The 11 license/author files discovered in the upstream tree match the upstream raw contents exactly. This is path completeness and notice preservation, not a whole-tree content-hash or complete legal audit.
 
 Direct inspection of root `CMakeLists.txt` confirms `CLIENT_NAME "Bitcoin Core"`, `project(BitcoinCore)`, Bitcoin Core homepage and bug-report URL. `src/CMakeLists.txt` still defines `bitcoin_consensus` and `bitcoin_common`; `src/chainparams.cpp` retains Bitcoin chain configuration. The root C++ tree is therefore a Bitcoin Core-derived legacy implementation, not an HOREN node.
 
 
 ## Reproducible tree and notice recheck — 2027-01-01
 
-Compared the recursive GitHub trees for upstream commit `bc8779d0269c3da882cbc0da8910e1eac7d98080` and HOREN `main` at `e902a00f4da7f9dfc9d4cd9cb7a27398493e03344fe91d89d8330c8ff18bb8f7`:
+Compared the recursive GitHub trees for upstream commit `bc8779d0269c3da882cbc0da8910e1eac7d98080` and HOREN `main` at `26a0ef423ea058c66a7e59c612d24f588b9dedeef941d66f3443f194f495683f`:
 
 | Measure | Result |
 |---|---:|
 | Upstream entries | 3,320 |
-| HOREN entries | 3,415 |
+| HOREN entries | 3,416 |
 | Upstream paths missing from HOREN | 0 |
-| Additional HOREN entries | 95 (73 files, 22 directories) |
+| Additional HOREN entries | 96 (74 files, 22 directories) |
 | Same-path modified files | 4 |
 
 The four modified same-path files were inspected: `.github/workflows/ci.yml`, `CONTRIBUTING.md`, `README.md`, and `SECURITY.md`. The CI workflow has HOREN path filters; README and SECURITY are HOREN project documentation. CONTRIBUTING was rewritten for HOREN and its internal main-only maintainer workflow is now aligned with repository governance. The original upstream contribution guide is not preserved verbatim; this is a deliberate documentation replacement, not a source-code modification.

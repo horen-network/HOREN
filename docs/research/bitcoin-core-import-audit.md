@@ -12,10 +12,10 @@ The finalized HOREN tree was compared by path against Bitcoin Core upstream revi
 |---|---:|
 | Upstream tree entries | 3,320 |
 | HOREN tree entries at earlier audit snapshot | 3,387 |
-| HOREN tree entries at latest 2027-01-01 recheck | 3,415 |
+| HOREN tree entries at latest 2027-01-01 recheck | 3,416 |
 | Missing upstream paths in finalized HOREN tree | 0 |
 | Additional HOREN paths at earlier snapshot | 67 (54 files, 13 directories) |
-| Additional HOREN paths at latest recheck | 95 (73 files, 22 directories) |
+| Additional HOREN paths at latest recheck | 96 (74 files, 22 directories) |
 | Same-path files with differing byte lengths | 4 |
 
 The four differing files are `.github/workflows/ci.yml`, `CONTRIBUTING.md`, `README.md`, and `SECURITY.md`.
