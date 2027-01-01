@@ -8,6 +8,12 @@
 use horen_primitives::{BlockHeight, Hash32, NetworkId};
 use std::cmp::Ordering;
 
+mod chainwork;
+mod difficulty;
+
+pub use chainwork::{compare_fork_work, ChainWork, ForkChoice, WorkError};
+pub use difficulty::{next_pow_target, DifficultyError, WorkSample, DIFFICULTY_WINDOW, FUTURE_TIME_LIMIT_SECONDS, MAX_SOLVE_TIME_SECONDS, MEDIAN_TIME_WINDOW, TARGET_BLOCK_SECONDS};
+
 pub const HEADER_VERSION: u16 = 1;
 pub const HEADER_ENCODED_LEN: usize = 170;
 
@@ -208,8 +214,11 @@ pub struct HeaderContext {
 /// Proof-of-work implementation boundary. A production implementation must
 /// bind this to a pinned RandomX build and a fully specified deterministic
 /// key/seed schedule. This trait has no production implementation yet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PowError { EngineFailure, InvalidDigestLength }
+
 pub trait ProofOfWork {
-    fn digest(&self, canonical_header: &[u8]) -> Hash32;
+    fn digest(&self, canonical_header: &[u8]) -> Result<Hash32, PowError>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -222,6 +231,7 @@ pub enum HeaderError {
     TimestampNotAfterMedian,
     TimestampTooFarInFuture,
     InvalidProofOfWork,
+    ProofOfWorkFailure,
 }
 
 /// Validate contextual fields and PoW without mutating chain state.
@@ -261,7 +271,7 @@ pub fn validate_header<P: ProofOfWork>(
     }
 
     let encoded = header.encode();
-    let digest = pow.digest(&encoded);
+    let digest = pow.digest(&encoded).map_err(|_| HeaderError::ProofOfWorkFailure)?;
     if !header.target.accepts(&digest) {
         return Err(HeaderError::InvalidProofOfWork);
     }
@@ -276,8 +286,8 @@ mod tests {
     struct FixedDigest(Hash32);
 
     impl ProofOfWork for FixedDigest {
-        fn digest(&self, _: &[u8]) -> Hash32 {
-            self.0
+        fn digest(&self, _: &[u8]) -> Result<Hash32, PowError> {
+            Ok(self.0)
         }
     }
 

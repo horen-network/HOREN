@@ -1,13 +1,12 @@
 [package]
 name = "horen-consensus"
 version = "0.1.0"
-description = "Experimental HOREN block-header encoding and contextual validation boundary"
+description = "Experimental HOREN consensus primitives, difficulty and chain-work rules"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-
 [dependencies]
 horen-primitives = { path = "../horen-primitives" }
-
+primitive-types = { version = "=0.14.0", default-features = false, features = ["std"] }
 [lints]
 workspace = true
