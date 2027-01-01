@@ -314,12 +314,13 @@
       ],
       "properties": {
         "policy_scope": {
-          "type": "array",
-          "minItems": 5,
-          "uniqueItems": true,
-          "items": {
-            "type": "string"
-          }
+          "const": [
+            "owner_defined_spend_limits",
+            "step_up_authorization",
+            "unusual_transfer_detection",
+            "compromised_key_containment",
+            "decentralized_recovery"
+          ]
         },
         "wallet_only_enforcement_is_sufficient": {
           "const": false

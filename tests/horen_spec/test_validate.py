@@ -1,10 +1,16 @@
 import copy
 import json
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
-from tools.horen_spec.validate import ManifestError, validate_manifest
+
+from tools.horen_spec.validate import ManifestError, load_manifest, validate_manifest
 
 ROOT = Path(__file__).resolve().parents[2]
+VALIDATOR = ROOT / "tools" / "horen_spec" / "validate.py"
+
 
 class ManifestTests(unittest.TestCase):
     @classmethod
@@ -26,14 +32,24 @@ class ManifestTests(unittest.TestCase):
     def test_missing_required_section_rejected(self):
         self.reject(lambda d: d.pop("p2p"))
 
+    def test_wrong_container_types_rejected(self):
+        for replacement in (None, [], "not-an-object", 1):
+            with self.subTest(replacement=replacement):
+                self.reject(lambda d, value=replacement: d.update(networks=value))
+
     def test_independent_chain_required(self):
         self.reject(lambda d: d["project"].update(network_type="bitcoin"))
 
     def test_real_funds_forbidden(self):
         self.reject(lambda d: d["project"].update(real_funds_allowed=True))
 
+    def test_integer_zero_is_not_boolean_false(self):
+        self.reject(lambda d: d["project"].update(real_funds_allowed=0))
+
     def test_all_networks_blocked(self):
-        self.reject(lambda d: d["networks"]["testnet"].update(launch_authorized=True))
+        for name in ("mainnet", "testnet", "regtest"):
+            with self.subTest(network=name):
+                self.reject(lambda d, n=name: d["networks"][n].update(launch_authorized=True))
 
     def test_network_identity_not_guessed(self):
         self.reject(lambda d: d["networks"]["mainnet"].update(genesis_hash="00" * 32))
@@ -46,6 +62,9 @@ class ManifestTests(unittest.TestCase):
 
     def test_all_principles_are_true(self):
         self.reject(lambda d: d["principles"].update(no_llm_in_consensus_or_transaction_authorization=False))
+
+    def test_integer_one_is_not_boolean_true(self):
+        self.reject(lambda d: d["principles"].update(privacy_by_default=1))
 
     def test_privacy_is_default(self):
         self.reject(lambda d: d["privacy"].update(default_transaction_privacy=False))
@@ -79,6 +98,35 @@ class ManifestTests(unittest.TestCase):
 
     def test_all_release_gates_mandatory(self):
         self.reject(lambda d: d["implementation_gates"].update(mainnet_blocked_until_all_gates_pass=False))
+
+    def test_duplicate_json_keys_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "duplicate.json"
+            path.write_text('{"manifest_version":"0.1.0","manifest_version":"0.1.0"}', encoding="utf-8")
+            with self.assertRaises(ManifestError):
+                load_manifest(path)
+
+    def test_non_finite_json_numbers_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nan.json"
+            path.write_text('{"value":NaN}', encoding="utf-8")
+            with self.assertRaises(ManifestError):
+                load_manifest(path)
+
+    def test_cli_reports_invalid_json_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "broken.json"
+            path.write_text("{", encoding="utf-8")
+            result = subprocess.run([sys.executable, str(VALIDATOR), str(path)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("ERROR", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+
+    def test_cli_rejects_extra_arguments(self):
+        result = subprocess.run([sys.executable, str(VALIDATOR), "one.json", "two.json"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("usage:", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
