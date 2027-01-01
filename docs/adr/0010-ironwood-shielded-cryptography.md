@@ -51,12 +51,12 @@ Pin exact crate versions and verifying-key/circuit versions. Circuit changes req
 
 ## Initial implementation status
 
-The Rust workspace now contains a `horen-shielded` adapter pinned to orchard 0.17.0. It selects Ironwood V3, V3 note plaintexts, and the Post-NU6.3 verifying-key version; it validates authorized bundles with the upstream key-bound BatchValidator. A HOREN-specific BLAKE3 authorization digest binds canonical transaction effects to NetworkId, genesis descriptor commitment, and expiry height. This adapter is not yet wired into the existing custom transaction envelope or block-validation pipeline, and it does not yet provide wallet-side bundle construction or proving-key management.
+The Rust workspace now contains a `horen-shielded` adapter pinned to orchard 0.17.0. It selects Ironwood V3, V3 note plaintexts, and the Post-NU6.3 verifying-key version; it validates authorized bundles with the upstream key-bound BatchValidator. It also checks output-only coinbase bundle flags and the exact negative value-balance claim, verifies the bundle, and returns the shielded output commitments. Checked conversions enforce the upstream u64 note-value and i64 value-balance domains. A HOREN-specific BLAKE3 authorization digest binds canonical transaction effects to NetworkId, genesis descriptor commitment, and expiry height. This adapter is not yet wired into the existing custom transaction envelope or block-validation pipeline, and it does not yet provide wallet-side bundle construction or proving-key management.
 
 ## Consequences
 
 - HOREN avoids inventing a shielded note system from scratch and can reuse a mature Rust implementation.
 - The transaction and network layers remain HOREN-specific and independent.
-- The current custom CoinbaseProofVerifier boundary is transitional; production coinbase validation should verify a canonical Ironwood V3 coinbase bundle against the computed HOREN reward claim.
+- The current custom CoinbaseProofVerifier boundary is transitional; production coinbase validation must carry the canonical Ironwood V3 bundle bytes, decode them canonically, verify the output-only bundle against the computed HOREN reward claim, and commit the resulting note commitments to the branch state.
 - The current custom shielded transaction envelope is transitional; it must be replaced or wrapped by canonical Ironwood V3 Action bundles before a public testnet.
 - HOREN's Amount(u128) remains useful for supply accounting, but note values and per-transaction value balance require explicit range enforcement.

@@ -7,11 +7,12 @@
 //! network ID and genesis descriptor commitment, and pass it to this adapter.
 
 use blake3::Hasher;
-use horen_primitives::{BlockHeight, Hash32, NetworkId};
+use horen_primitives::{Amount, BlockHeight, Hash32, NetworkId};
 use orchard::{
     bundle::{Authorized, BatchError, BatchValidator, Bundle, BundleVersion, Flags},
     circuit::{OrchardCircuitVersion, VerifyingKey},
     note::NoteVersion,
+    value::NoteValue,
 };
 
 const TRANSACTION_SIGHASH_DOMAIN: &[u8] = b"HOREN_IRONWOOD_TX_SIGHASH_V1";
@@ -29,6 +30,22 @@ pub fn note_version() -> NoteVersion {
 /// The circuit version required for HOREN's new shielded bundles.
 pub const fn circuit_version() -> OrchardCircuitVersion {
     OrchardCircuitVersion::PostNu6_3
+}
+
+/// Convert HOREN's wide atomic amount to an Ironwood note value.
+/// The conversion is checked because Ironwood note values are u64.
+pub fn note_value_from_amount(amount: Amount) -> Result<NoteValue, ShieldedVerifyError> {
+    let value = u64::try_from(amount.units())
+        .map_err(|_| ShieldedVerifyError::NoteValueOutOfRange)?;
+    Ok(NoteValue::from_raw(value))
+}
+
+/// Convert a HOREN amount to the signed per-transaction value-balance domain.
+/// This is narrower than both HOREN's u128 supply ledger and Ironwood's u64
+/// individual note-value domain.
+pub fn value_balance_from_amount(amount: Amount) -> Result<i64, ShieldedVerifyError> {
+    i64::try_from(amount.units())
+        .map_err(|_| ShieldedVerifyError::ValueBalanceOutOfRange)
 }
 
 /// Output-only flags for shielded miner coinbase bundles.
@@ -119,6 +136,42 @@ impl IronwoodVerifier {
         self.verify_bundle_with_sighashes(bundle, &action_sighashes, sighash, rng)
     }
 
+    /// Verify an output-only Ironwood coinbase bundle against the exact
+    /// subsidy-plus-fees claim, returning its shielded output commitments.
+    ///
+    /// Orchard's Action circuit proves the hidden output values sum to the
+    /// bundle's value balance. Coinbase bundles use spends-disabled flags and
+    /// a negative value balance because value is entering the shielded pool.
+    pub fn verify_coinbase_bundle<R>(
+        &self,
+        bundle: &Bundle<Authorized, i64>,
+        expected_claim: Amount,
+        sighash: [u8; 32],
+        rng: R,
+    ) -> Result<Vec<Hash32>, ShieldedVerifyError>
+    where
+        R: rand::Rng + rand::CryptoRng,
+    {
+        if bundle.bundle_version() != bundle_version() {
+            return Err(ShieldedVerifyError::WrongBundleVersion);
+        }
+        if bundle.flags().spends_enabled() {
+            return Err(ShieldedVerifyError::CoinbaseSpendsEnabled);
+        }
+        if !bundle.flags().outputs_enabled() {
+            return Err(ShieldedVerifyError::CoinbaseOutputsDisabled);
+        }
+        let claim = i64::try_from(expected_claim.units())
+            .map_err(|_| ShieldedVerifyError::ValueOutOfRange)?;
+        if *bundle.value_balance() != -claim {
+            return Err(ShieldedVerifyError::CoinbaseValueBalanceMismatch);
+        }
+        self.verify_bundle(bundle, sighash, rng)?;
+        Ok(bundle.actions().iter()
+            .map(|action| Hash32::new(action.cmx().to_bytes()))
+            .collect())
+    }
+
     /// Verify an authorized bundle with one HOREN digest per Action and a
     /// separate binding-signature digest.
     pub fn verify_bundle_with_sighashes<R>(
@@ -164,6 +217,12 @@ pub enum ShieldedVerifyError {
     RestrictionUnsupportedByVerifier,
     SighashCountMismatch,
     InvalidProofOrSignature,
+    CoinbaseSpendsEnabled,
+    CoinbaseOutputsDisabled,
+    CoinbaseValueBalanceMismatch,
+    ValueOutOfRange,
+    NoteValueOutOfRange,
+    ValueBalanceOutOfRange,
 }
 
 #[cfg(test)]
@@ -175,6 +234,13 @@ mod tests {
         assert_eq!(bundle_version(), BundleVersion::ironwood_v3());
         assert_eq!(note_version(), NoteVersion::V3);
         assert_eq!(circuit_version(), OrchardCircuitVersion::PostNu6_3);
+    }
+
+    #[test]
+    fn coinbase_flags_are_output_only_for_ironwood() {
+        let flags = coinbase_flags();
+        assert!(!flags.spends_enabled());
+        assert!(flags.outputs_enabled());
     }
 
     #[test]
@@ -200,6 +266,27 @@ mod tests {
         assert_ne!(
             expected,
             transaction_sighash(network, genesis, expiry, &[3, 4, 5, 7])
+        );
+    }
+
+    #[test]
+    fn amount_conversions_enforce_ironwood_ranges() {
+        assert_eq!(
+            note_value_from_amount(Amount::from_units(u128::from(u64::MAX)))
+                .unwrap().inner(),
+            u64::MAX
+        );
+        assert_eq!(
+            note_value_from_amount(Amount::from_units(u128::from(u64::MAX) + 1)),
+            Err(ShieldedVerifyError::NoteValueOutOfRange)
+        );
+        assert_eq!(
+            value_balance_from_amount(Amount::from_units(u128::from(i64::MAX))),
+            Ok(i64::MAX)
+        );
+        assert_eq!(
+            value_balance_from_amount(Amount::from_units(u128::from(i64::MAX) + 1)),
+            Err(ShieldedVerifyError::ValueBalanceOutOfRange)
         );
     }
 
