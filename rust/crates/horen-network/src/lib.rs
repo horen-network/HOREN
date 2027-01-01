@@ -17,7 +17,7 @@ pub const MAX_HEADERS_PER_MESSAGE: usize = 2_000;
 pub const MAX_INVENTORY_ITEMS: usize = 50_000;
 pub const MAX_LOCATOR_ITEMS: usize = 64;
 pub const MAX_REJECT_REASON_BYTES: usize = 256;
-pub const MAX_FRAME_PAYLOAD_BYTES: usize = FRAME_HEADER_LEN + MAX_BLOCK_BODY_BYTES + 170;
+pub const MAX_FRAME_PAYLOAD_BYTES: usize = MAX_BLOCK_BODY_BYTES + 170;
 
 const FRAME_DOMAIN: &[u8] = b"HOREN_P2P_FRAME_V1";
 const VERSION_PAYLOAD_LEN: usize = 74;
@@ -42,7 +42,7 @@ impl NetworkConfig {
         if magic == [0; 4] { return Err(ConfigError::ZeroMagic); }
         if genesis_hash.as_bytes() == &[0; 32] { return Err(ConfigError::ZeroGenesisHash); }
         if protocol_version == 0 { return Err(ConfigError::ZeroProtocolVersion); }
-        if max_payload_bytes == 0 || max_payload_bytes > MAX_FRAME_PAYLOAD_BYTES {
+        if max_payload_bytes < VERSION_PAYLOAD_LEN || max_payload_bytes > MAX_FRAME_PAYLOAD_BYTES {
             return Err(ConfigError::InvalidPayloadLimit);
         }
         Ok(Self { magic, network_id, genesis_hash, protocol_version, max_payload_bytes })
@@ -155,7 +155,7 @@ impl Frame {
     /// header first, enforce its length, then read exactly that payload.
     pub fn decode(config: &NetworkConfig, bytes: &[u8]) -> Result<Self, FrameError> {
         if bytes.len() < FRAME_HEADER_LEN { return Err(FrameError::Truncated); }
-        if bytes[0..4] != config.magic { return Err(FrameError::WrongMagic); }
+        if bytes[0..4] != config.magic[..] { return Err(FrameError::WrongMagic); }
         let version = u16::from_le_bytes([bytes[4], bytes[5]]);
         if version != config.protocol_version { return Err(FrameError::WrongProtocolVersion); }
         if bytes[6..22] != config.network_id.as_bytes()[..] { return Err(FrameError::WrongNetwork); }
@@ -168,7 +168,7 @@ impl Frame {
         if bytes.len() > expected_len { return Err(FrameError::TrailingBytes); }
         let payload = &bytes[FRAME_HEADER_LEN..];
         let expected = checksum(&config.magic, version, config.network_id, kind, payload_len as u32, payload);
-        if bytes[28..32] != expected { return Err(FrameError::ChecksumMismatch); }
+        if bytes[28..32] != expected[..] { return Err(FrameError::ChecksumMismatch); }
         Ok(Self { kind, payload: payload.to_vec() })
     }
 }
@@ -389,7 +389,7 @@ mod tests {
 
 use libp2p::{
     gossipsub, identify, kad, noise, ping, tcp, yamux,
-    swarm::{NetworkBehaviour, Swarm, SwarmBuilder},
+    swarm::{NetworkBehaviour, Swarm},
 };
 
 /// Combined peer behaviour. Every incoming application frame remains
@@ -408,7 +408,7 @@ pub struct HorenBehaviour {
 pub fn build_swarm(
     identity: libp2p::identity::Keypair,
 ) -> Result<Swarm<HorenBehaviour>, Box<dyn std::error::Error + Send + Sync>> {
-    let swarm = SwarmBuilder::with_existing_identity(identity)
+    let swarm = libp2p::SwarmBuilder::with_existing_identity(identity)
         .with_tokio()
         .with_tcp(
             tcp::Config::default(),

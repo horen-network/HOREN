@@ -45,6 +45,8 @@ The 74-byte Version payload contains protocol version, network ID, genesis hash,
 
 The claimed start height is peer-provided metadata, not proof of chain validity. A node must not trust it for consensus or select a chain from it.
 
+The transport foundation in the Rust crate composes TCP with Noise and Yamux and also enables QUIC. Gossipsub uses signed messages in strict validation mode. Identify and Ping provide peer metadata and liveness; Kademlia currently uses an in-memory peer store. Network topics are namespaced by the complete network ID.
+
 The handshake assumes the transport already authenticated the remote peer. A Version message is not identity proof. The current state machine also does not implement timeouts, duplicate-peer resolution, or multi-peer nonce tracking.
 
 ## Transport decision
