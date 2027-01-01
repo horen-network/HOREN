@@ -20,6 +20,8 @@ The Rust crate `horen-consensus` defines an exact 170-byte fixed-width header:
 
 The version is currently 1. The encoding is a prototype contract, not yet a frozen network wire format. The hash algorithm and domain separation for block IDs and roots are unresolved. No implementation may silently substitute Bitcoin's header format or hash semantics.
 
+An independent standard-library Python reference model lives in `tools/horen_consensus_reference/`. It is a test oracle only, not production node code or a RandomX implementation. The shared fixture in `spec/test-vectors/consensus-header-v1.json` is used to check byte-for-byte agreement between the reference model and future Rust/node implementations.
+
 ## Contextual validation boundary
 
 The current implementation checks:

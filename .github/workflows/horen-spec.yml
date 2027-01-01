@@ -37,7 +37,9 @@ jobs:
         run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
       - name: Validate workflow YAML syntax
         run: ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.{yml,yaml}").each { |path| YAML.parse_file(path); puts "YAML syntax valid #{path}" }'
-      - name: Run regression tests
+      - name: Test independent Python consensus reference
+        run: python -m unittest discover -s tests/horen_consensus -v
+      - name: Run specification regression tests
         run: python -m unittest discover -s tests/horen_spec -v
       - name: Validate protocol manifest
         run: python tools/horen_spec/validate.py spec/protocol.json
