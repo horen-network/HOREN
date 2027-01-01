@@ -323,7 +323,7 @@ impl ChainStore {
         let stored_genesis = meta.get(META_GENESIS).map_err(fail)?
             .ok_or_else(|| StorageError("genesis metadata missing".into()))?;
         let genesis_hash = Hash32::new(stored_genesis.value().try_into().map_err(|_| StorageError("corrupt genesis hash".into()))?);
-        let candidate_root = if attach.is_empty() { candidate_record.hash } else { attach.last().expect("nonempty").hash };
+        let candidate_root = attach.last().map_or(candidate_record.hash, |root| root.hash);
         if candidate_root != genesis_hash && current_tip.is_none() {
             return Err(StorageError("candidate does not descend from configured genesis".into()));
         }
