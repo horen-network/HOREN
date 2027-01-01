@@ -41,6 +41,10 @@ class ProjectClaimsTests(unittest.TestCase):
         adversarial = ROOT / "docs/security/adversarial-test-catalog.md"
         self.assertTrue(architecture.is_file())
         self.assertTrue(adversarial.is_file())
+        self.assertTrue((ROOT / "docs/research/bitcoin-core-license-inventory.md").is_file())
+        self.assertTrue((ROOT / "docs/specification/protocol-envelope-v0.1.md").is_file())
+        self.assertTrue((ROOT / "rust/crates/horen-protocol/src/lib.rs").is_file())
+        self.assertTrue((ROOT / "legacy/README.md").is_file())
         self.assertIn("not a current executable architecture", architecture.read_text(encoding="utf-8"))
         self.assertIn("release blockers", adversarial.read_text(encoding="utf-8").lower())
 
