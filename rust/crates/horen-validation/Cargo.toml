@@ -1,0 +1,16 @@
+[package]
+name = "horen-validation"
+version = "0.1.0"
+description = "Canonical HOREN block body and contextual transaction validation"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+blake3 = "=1.8.9"
+horen-consensus = { path = "../horen-consensus" }
+horen-primitives = { path = "../horen-primitives" }
+horen-protocol = { path = "../horen-protocol" }
+
+[lints]
+workspace = true

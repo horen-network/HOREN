@@ -8,7 +8,8 @@ The workspace currently contains:
 - `horen-consensus`: an experimental block-header codec, contextual header boundary, LWMA difficulty and cumulative chain-work arithmetic;
 - `horen-policy`: an experimental owner spending-policy evaluator with a step-up authorization boundary;
 - `horen-pow`: a pinned upstream RandomX verifier and delayed, candidate-branch-relative key schedule;
-- `horen-storage`: a redb-backed persistent block index, canonical height index, generic state key/value store, per-block undo data, and atomic strictly-higher-work reorganization.
+- `horen-storage`: a redb-backed persistent block index, canonical height index, generic state key/value store, per-block undo data, and atomic strictly-higher-work reorganization;
+- `horen-validation`: bounded canonical block-body codec, BLAKE3 transaction Merkle root, sequential shielded-envelope contextual checks, prototype state commitment and header/RandomX validation boundary.
 
 `horen-storage` is a persistence and chain-transition component, not a block validator. Its caller must validate the full block, RandomX proof, transaction body, proofs, value conservation, and state delta before calling `insert_block`. Its state values are opaque bytes: authenticated UTXO/nullifier semantics and their consensus root are not yet implemented. No P2P node, production proof verifier, wallet, issuance, genesis parameters, or public testnet exists.
 

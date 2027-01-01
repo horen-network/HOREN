@@ -97,6 +97,22 @@ impl BlockHeader {
         self.target
     }
 
+    pub const fn network_id(&self) -> NetworkId {
+        self.network_id
+    }
+
+    pub const fn previous_block(&self) -> Hash32 {
+        self.previous_block
+    }
+
+    pub const fn transaction_root(&self) -> Hash32 {
+        self.transaction_root
+    }
+
+    pub const fn state_root(&self) -> Hash32 {
+        self.state_root
+    }
+
     /// Fixed 170-byte v1 encoding. Integer fields are little-endian;
     /// target and digest byte strings are compared as unsigned big-endian.
     pub fn encode(&self) -> [u8; HEADER_ENCODED_LEN] {
@@ -250,6 +266,16 @@ pub fn validate_header<P: ProofOfWork>(
     future_drift_seconds: u64,
     pow: &P,
 ) -> Result<(), HeaderError> {
+    validate_header_hash(header, context, future_drift_seconds, pow).map(|_| ())
+}
+
+/// Validate the header and return its consensus PoW digest as the block ID.
+pub fn validate_header_hash<P: ProofOfWork>(
+    header: &BlockHeader,
+    context: HeaderContext,
+    future_drift_seconds: u64,
+    pow: &P,
+) -> Result<Hash32, HeaderError> {
     if header.network_id != context.expected_network {
         return Err(HeaderError::WrongNetwork);
     }
@@ -285,7 +311,7 @@ pub fn validate_header<P: ProofOfWork>(
         return Err(HeaderError::InvalidProofOfWork);
     }
 
-    Ok(())
+    Ok(digest)
 }
 
 #[cfg(test)]

@@ -1,0 +1,358 @@
+#![forbid(unsafe_code)]
+
+//! Consensus validation pipeline for HOREN's current shielded-envelope
+//! prototype. This validates canonical bodies, transaction inclusion,
+//! contextual transaction rules, the modeled state commitment and header PoW.
+//!
+//! IMPORTANT: no coinbase, subsidy, issuance or mainnet economic rules are
+//! defined. Blocks in this profile contain shielded transactions only.
+//! The proof verifier must be a real, reviewed verifier in any production node.
+
+use blake3::Hasher;
+use horen_consensus::{
+    validate_header_hash, BlockHeader, HeaderContext, HeaderError, ProofOfWork,
+};
+use horen_primitives::Hash32;
+use horen_protocol::{
+    ApplyError, ChainState, DecodeError, ProofVerifier, ShieldedTransaction,
+    MAX_ENCODED_TRANSACTION_BYTES,
+};
+
+pub const MAX_BLOCK_TRANSACTIONS: usize = 10_000;
+pub const MAX_BLOCK_BODY_BYTES: usize = 4 * 1024 * 1024;
+const BODY_VERSION: u16 = 1;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BlockBody {
+    transactions: Vec<ShieldedTransaction>,
+}
+
+impl BlockBody {
+    pub fn new(transactions: Vec<ShieldedTransaction>) -> Result<Self, BodyError> {
+        if transactions.len() > MAX_BLOCK_TRANSACTIONS {
+            return Err(BodyError::TooManyTransactions);
+        }
+        let body = Self { transactions };
+        body.encode()?;
+        Ok(body)
+    }
+
+    pub fn transactions(&self) -> &[ShieldedTransaction] {
+        &self.transactions
+    }
+
+    /// Canonical body encoding: version, transaction count, then length-
+    /// prefixed canonical transaction encodings. All integers are LE.
+    pub fn encode(&self) -> Result<Vec<u8>, BodyError> {
+        if self.transactions.len() > MAX_BLOCK_TRANSACTIONS {
+            return Err(BodyError::TooManyTransactions);
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(&BODY_VERSION.to_le_bytes());
+        out.extend_from_slice(&(self.transactions.len() as u32).to_le_bytes());
+        for transaction in &self.transactions {
+            let encoded = transaction.encode().map_err(BodyError::InvalidTransaction)?;
+            let len = u32::try_from(encoded.len()).map_err(|_| BodyError::TooLarge)?;
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&encoded);
+            if out.len() > MAX_BLOCK_BODY_BYTES {
+                return Err(BodyError::TooLarge);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, BodyError> {
+        if bytes.len() > MAX_BLOCK_BODY_BYTES {
+            return Err(BodyError::TooLarge);
+        }
+        let mut cursor = BodyCursor { bytes, pos: 0 };
+        let version = cursor.u16()?;
+        if version != BODY_VERSION {
+            return Err(BodyError::UnsupportedVersion);
+        }
+        let count = cursor.u32()? as usize;
+        if count > MAX_BLOCK_TRANSACTIONS {
+            return Err(BodyError::TooManyTransactions);
+        }
+        let mut transactions = Vec::with_capacity(count);
+        for _ in 0..count {
+            let len = cursor.u32()? as usize;
+            if len == 0 || len > MAX_ENCODED_TRANSACTION_BYTES {
+                return Err(BodyError::InvalidTransactionLength);
+            }
+            let encoded = cursor.take(len)?;
+            transactions.push(
+                ShieldedTransaction::decode(encoded).map_err(BodyError::DecodeTransaction)?,
+            );
+        }
+        if cursor.pos != bytes.len() {
+            return Err(BodyError::TrailingBytes);
+        }
+        Ok(Self { transactions })
+    }
+
+    pub fn transaction_root(&self) -> Result<Hash32, BodyError> {
+        let mut level: Vec<[u8; 32]> = self
+            .transactions
+            .iter()
+            .map(|tx| {
+                let bytes = tx.encode().map_err(BodyError::InvalidTransaction)?;
+                let mut hasher = Hasher::new();
+                hasher.update(b"HOREN_TX_LEAF_V1");
+                hasher.update(&bytes);
+                Ok(*hasher.finalize().as_bytes())
+            })
+            .collect::<Result<_, BodyError>>()?;
+
+        if level.is_empty() {
+            let mut hasher = Hasher::new();
+            hasher.update(b"HOREN_TX_EMPTY_V1");
+            return Ok(Hash32::new(*hasher.finalize().as_bytes()));
+        }
+
+        while level.len() > 1 {
+            let mut next = Vec::with_capacity(level.len().div_ceil(2));
+            for pair in level.chunks(2) {
+                let right = pair.get(1).unwrap_or(&pair[0]);
+                let mut hasher = Hasher::new();
+                hasher.update(b"HOREN_TX_NODE_V1");
+                hasher.update(&pair[0]);
+                hasher.update(right);
+                next.push(*hasher.finalize().as_bytes());
+            }
+            level = next;
+        }
+        Ok(Hash32::new(level[0]))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BodyError {
+    TooLarge,
+    TooManyTransactions,
+    UnsupportedVersion,
+    InvalidTransactionLength,
+    Truncated,
+    TrailingBytes,
+    InvalidTransaction(horen_protocol::TransactionError),
+    DecodeTransaction(DecodeError),
+}
+
+struct BodyCursor<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> BodyCursor<'a> {
+    fn take(&mut self, len: usize) -> Result<&'a [u8], BodyError> {
+        let end = self.pos.checked_add(len).ok_or(BodyError::Truncated)?;
+        let part = self.bytes.get(self.pos..end).ok_or(BodyError::Truncated)?;
+        self.pos = end;
+        Ok(part)
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], BodyError> {
+        self.take(N)?.try_into().map_err(|_| BodyError::Truncated)
+    }
+
+    fn u16(&mut self) -> Result<u16, BodyError> {
+        Ok(u16::from_le_bytes(self.array()?))
+    }
+
+    fn u32(&mut self) -> Result<u32, BodyError> {
+        Ok(u32::from_le_bytes(self.array()?))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BlockValidationError {
+    Header(HeaderError),
+    Body(BodyError),
+    Transaction(ApplyError),
+    TransactionRootMismatch,
+    StateRootMismatch,
+}
+
+#[derive(Clone, Debug)]
+pub struct ValidatedBlock {
+    pub hash: Hash32,
+    pub transaction_root: Hash32,
+    pub state_root: Hash32,
+    pub total_fees: u128,
+    pub resulting_state: ChainState,
+}
+
+/// Validate one block against a parent-state snapshot. The input state is
+/// never mutated: transactions are applied to a clone and returned only after
+/// all checks pass. The caller persists the returned state delta atomically.
+pub fn validate_block<P: ProofOfWork, V: ProofVerifier>(
+    header: &BlockHeader,
+    body: &BlockBody,
+    context: HeaderContext,
+    future_drift_seconds: u64,
+    parent_state: &ChainState,
+    pow: &P,
+    proof_verifier: &V,
+) -> Result<ValidatedBlock, BlockValidationError> {
+    let encoded_body = body.encode().map_err(BlockValidationError::Body)?;
+    if encoded_body.len() > MAX_BLOCK_BODY_BYTES {
+        return Err(BlockValidationError::Body(BodyError::TooLarge));
+    }
+
+    let transaction_root = body.transaction_root().map_err(BlockValidationError::Body)?;
+    if transaction_root != header.transaction_root() {
+        return Err(BlockValidationError::TransactionRootMismatch);
+    }
+
+    let mut next_state = parent_state.clone();
+    for transaction in body.transactions() {
+        next_state
+            .apply_transaction(
+                transaction,
+                context.expected_network,
+                header.height(),
+                proof_verifier,
+            )
+            .map_err(BlockValidationError::Transaction)?;
+    }
+
+    let state_root = next_state.state_commitment();
+    if state_root != header.state_root() {
+        return Err(BlockValidationError::StateRootMismatch);
+    }
+
+    let hash = validate_header_hash(header, context, future_drift_seconds, pow)
+        .map_err(BlockValidationError::Header)?;
+
+    Ok(ValidatedBlock {
+        hash,
+        transaction_root,
+        state_root,
+        total_fees: next_state.accumulated_fees().units(),
+        resulting_state: next_state,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horen_consensus::{BlockHeader, PowTarget, ProofOfWork, PowError};
+    use horen_primitives::{Amount, BlockHeight, NetworkId};
+    use horen_protocol::{ProofVerifier, ShieldedTransaction};
+
+    struct AlwaysAccept;
+    impl ProofVerifier for AlwaysAccept {
+        fn verify(&self, _: &ShieldedTransaction) -> bool { true }
+    }
+
+    struct FixedPow;
+    impl ProofOfWork for FixedPow {
+        fn digest(&self, _: &[u8]) -> Result<Hash32, PowError> { Ok(Hash32::new([0; 32])) }
+    }
+
+    fn tx(n: u8, o: u8) -> ShieldedTransaction {
+        ShieldedTransaction::new(
+            NetworkId::new([4; 16]), BlockHeight::new(5), Amount::from_units(7),
+            vec![Hash32::new([n; 32])], vec![Hash32::new([o; 32])], vec![1, 2, 3],
+        ).unwrap()
+    }
+
+    fn header(body: &BlockBody, state: &ChainState) -> BlockHeader {
+        BlockHeader::new(
+            NetworkId::new([4; 16]), BlockHeight::new(5), Hash32::new([3; 32]), 1_500,
+            body.transaction_root().unwrap(), state.state_commitment(),
+            PowTarget::new([0xff; 32]), 99,
+        )
+    }
+
+    fn context() -> HeaderContext {
+        HeaderContext {
+            expected_network: NetworkId::new([4; 16]),
+            expected_height: BlockHeight::new(5),
+            expected_parent: Hash32::new([3; 32]),
+            expected_target: PowTarget::new([0xff; 32]),
+            median_time_past: 1_400,
+            adjusted_now: 1_500,
+        }
+    }
+
+    #[test]
+    fn body_encoding_round_trips_and_rejects_trailing_bytes() {
+        let body = BlockBody::new(vec![tx(1, 2), tx(3, 4)]).unwrap();
+        assert_eq!(BlockBody::decode(&body.encode().unwrap()), Ok(body.clone()));
+        let mut bytes = body.encode().unwrap();
+        bytes.push(0);
+        assert_eq!(BlockBody::decode(&bytes), Err(BodyError::TrailingBytes));
+    }
+
+    #[test]
+    fn transaction_merkle_root_is_order_sensitive_and_deterministic() {
+        let a = BlockBody::new(vec![tx(1, 2), tx(3, 4)]).unwrap();
+        let b = BlockBody::new(vec![tx(3, 4), tx(1, 2)]).unwrap();
+        assert_eq!(a.transaction_root(), a.transaction_root());
+        assert_ne!(a.transaction_root(), b.transaction_root());
+    }
+
+    #[test]
+    fn valid_block_applies_transactions_without_mutating_parent_snapshot() {
+        let parent = ChainState::default();
+        let body = BlockBody::new(vec![tx(1, 2), tx(3, 4)]).unwrap();
+        let mut resulting = parent.clone();
+        for transaction in body.transactions() {
+            resulting.apply_transaction(transaction, NetworkId::new([4; 16]),
+                BlockHeight::new(5), &AlwaysAccept).unwrap();
+        }
+        let header = header(&body, &resulting);
+        let validated = validate_block(&header, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept).unwrap();
+        assert_eq!(validated.total_fees, 14);
+        assert_eq!(validated.resulting_state.state_commitment(), header.state_root());
+        assert_eq!(parent.accumulated_fees().units(), 0);
+    }
+
+    #[test]
+    fn rejects_transaction_root_state_root_and_duplicate_spends() {
+        let parent = ChainState::default();
+        let body = BlockBody::new(vec![tx(1, 2)]).unwrap();
+        let mut state = parent.clone();
+        state.apply_transaction(&tx(1, 2), NetworkId::new([4; 16]),
+            BlockHeight::new(5), &AlwaysAccept).unwrap();
+        let valid = header(&body, &state);
+        let bad_root = BlockHeader::new(
+            NetworkId::new([4; 16]), BlockHeight::new(5), Hash32::new([3; 32]), 1_500,
+            Hash32::new([9; 32]), valid.state_root(), PowTarget::new([0xff; 32]), 99,
+        );
+        assert_eq!(validate_block(&bad_root, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept),
+            Err(BlockValidationError::TransactionRootMismatch));
+
+        let bad_state = BlockHeader::new(
+            NetworkId::new([4; 16]), BlockHeight::new(5), Hash32::new([3; 32]), 1_500,
+            valid.transaction_root(), Hash32::new([8; 32]), PowTarget::new([0xff; 32]), 99,
+        );
+        assert_eq!(validate_block(&bad_state, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept),
+            Err(BlockValidationError::StateRootMismatch));
+
+        let duplicate = BlockBody::new(vec![tx(1, 2), tx(1, 3)]).unwrap();
+        let mut duplicate_state = parent.clone();
+        duplicate_state.apply_transaction(&tx(1, 2), NetworkId::new([4; 16]),
+            BlockHeight::new(5), &AlwaysAccept).unwrap();
+        let dup_header = header(&duplicate, &duplicate_state);
+        assert!(matches!(validate_block(&dup_header, &duplicate, context(), 720, &parent, &FixedPow, &AlwaysAccept),
+            Err(BlockValidationError::Transaction(_))));
+    }
+
+    #[test]
+    fn invalid_proof_fails_without_mutating_parent_state() {
+        struct Reject;
+        impl ProofVerifier for Reject { fn verify(&self, _: &ShieldedTransaction) -> bool { false } }
+        let parent = ChainState::default();
+        let body = BlockBody::new(vec![tx(1, 2)]).unwrap();
+        let mut resulting = parent.clone();
+        resulting.apply_transaction(&tx(1, 2), NetworkId::new([4; 16]),
+            BlockHeight::new(5), &AlwaysAccept).unwrap();
+        let header = header(&body, &resulting);
+        assert_eq!(validate_block(&header, &body, context(), 720, &parent, &FixedPow, &Reject),
+            Err(BlockValidationError::Transaction(ApplyError::InvalidProof)));
+        assert_eq!(parent.accumulated_fees().units(), 0);
+    }
+}

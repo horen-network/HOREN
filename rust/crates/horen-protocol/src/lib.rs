@@ -8,6 +8,8 @@
 
 use std::collections::HashSet;
 
+use blake3;
+
 use horen_primitives::{Amount, BlockHeight, Hash32, NetworkId};
 
 pub const TRANSACTION_VERSION: u16 = 1;
@@ -296,6 +298,39 @@ pub struct ChainState {
 impl ChainState {
     pub const fn accumulated_fees(&self) -> Amount {
         self.accumulated_fees
+    }
+
+    /// Deterministic commitment to the prototype shielded state.
+    ///
+    /// This commits the currently modeled nullifier and output-commitment
+    /// sets plus accumulated fees. It is NOT a replacement for the future
+    /// authenticated note-tree/state commitment or a privacy proof.
+    pub fn state_commitment(&self) -> Hash32 {
+        let mut nullifiers: Vec<[u8; 32]> = self
+            .spent_nullifiers
+            .iter()
+            .map(|item| *item.as_bytes())
+            .collect();
+        let mut outputs: Vec<[u8; 32]> = self
+            .output_commitments
+            .iter()
+            .map(|item| *item.as_bytes())
+            .collect();
+        nullifiers.sort_unstable();
+        outputs.sort_unstable();
+
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"HOREN_STATE_COMMITMENT_V1");
+        hasher.update(&(nullifiers.len() as u64).to_le_bytes());
+        for item in nullifiers {
+            hasher.update(&item);
+        }
+        hasher.update(&(outputs.len() as u64).to_le_bytes());
+        for item in outputs {
+            hasher.update(&item);
+        }
+        hasher.update(&self.accumulated_fees.units().to_le_bytes());
+        Hash32::new(*hasher.finalize().as_bytes())
     }
 
     pub fn contains_nullifier(&self, nullifier: &Hash32) -> bool {
