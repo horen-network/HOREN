@@ -58,6 +58,20 @@ impl MonetaryParameters {
         ))
     }
 
+    /// Derive mining issuance from the candidate parent's total issued
+    /// amount. The founder allocation must already exist in the parent's
+    /// branch state; no global or active-tip counters are consulted.
+    pub fn block_subsidy_from_total_issued(
+        self,
+        height: BlockHeight,
+        total_issued: Amount,
+    ) -> Result<Amount, MonetaryError> {
+        let mining_issued = total_issued
+            .checked_sub(self.genesis_founder_allocation)
+            .ok_or(MonetaryError::FounderAllocationNotIssued)?;
+        self.block_subsidy(height, mining_issued)
+    }
+
     /// Return the subsidy permitted at this height, bounded by the mining
     /// budget left after the one-time founder allocation and prior issuance.
     ///
@@ -146,6 +160,7 @@ pub fn founder_vested_amount(
 pub enum MonetaryError {
     ZeroMaximumSupply,
     FounderAllocationExceedsSupply,
+    FounderAllocationNotIssued,
     ZeroInitialSubsidy,
     ZeroHalvingInterval,
     GenesisHasNoMiningSubsidy,
@@ -210,6 +225,32 @@ mod tests {
         );
         assert_eq!(
             policy.block_subsidy(BlockHeight::new(2), Amount::from_units(900)),
+            Ok(Amount::from_units(0))
+        );
+    }
+
+    #[test]
+    fn branch_total_issuance_includes_founder_reservation() {
+        let policy = parameters();
+        assert_eq!(
+            policy.block_subsidy_from_total_issued(
+                BlockHeight::new(1),
+                Amount::from_units(100)
+            ),
+            Ok(Amount::from_units(100))
+        );
+        assert_eq!(
+            policy.block_subsidy_from_total_issued(
+                BlockHeight::new(1),
+                Amount::from_units(99)
+            ),
+            Err(MonetaryError::FounderAllocationNotIssued)
+        );
+        assert_eq!(
+            policy.block_subsidy_from_total_issued(
+                BlockHeight::new(1),
+                Amount::from_units(950)
+            ),
             Ok(Amount::from_units(0))
         );
     }

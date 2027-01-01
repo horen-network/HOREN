@@ -292,6 +292,9 @@ pub struct ChainState {
     spent_nullifiers: HashSet<Hash32>,
     output_commitments: HashSet<Hash32>,
     accumulated_fees: Amount,
+    /// Cumulative newly issued units on this exact candidate branch.
+    /// Fees are excluded because they are transfers, not new issuance.
+    total_issued: Amount,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -313,6 +316,7 @@ impl ChainState {
         let mut seen_nullifiers = HashSet::new();
         let mut seen_outputs = HashSet::new();
         let mut fees_seen = false;
+        let mut issuance_seen = false;
 
         for (key, value) in entries {
             match key.as_slice() {
@@ -343,6 +347,15 @@ impl ChainState {
                     state.accumulated_fees = Amount::from_units(u128::from_le_bytes(bytes));
                     fees_seen = true;
                 }
+                [0x04] => {
+                    if issuance_seen || value.len() != 16 {
+                        return Err(StateDecodeError::InvalidValue);
+                    }
+                    let bytes: [u8; 16] = value.as_slice().try_into()
+                        .map_err(|_| StateDecodeError::InvalidValue)?;
+                    state.total_issued = Amount::from_units(u128::from_le_bytes(bytes));
+                    issuance_seen = true;
+                }
                 _ => return Err(StateDecodeError::InvalidKey),
             }
         }
@@ -358,6 +371,30 @@ impl ChainState {
 
     pub const fn accumulated_fees(&self) -> Amount {
         self.accumulated_fees
+    }
+
+    /// Total coins created on this branch, including the one-time genesis
+    /// founder allocation. Transaction fees are deliberately excluded.
+    pub const fn total_issued(&self) -> Amount {
+        self.total_issued
+    }
+
+    /// Record newly created coins only after the corresponding coinbase or
+    /// genesis commitment has been cryptographically validated by the caller.
+    /// The cap check and state update are atomic and branch-local.
+    pub fn apply_issuance(
+        &mut self,
+        amount: Amount,
+        maximum_supply: Amount,
+    ) -> Result<(), IssuanceError> {
+        let updated = self.total_issued
+            .checked_add(amount)
+            .ok_or(IssuanceError::AmountOverflow)?;
+        if updated > maximum_supply {
+            return Err(IssuanceError::SupplyCapExceeded);
+        }
+        self.total_issued = updated;
+        Ok(())
     }
 
     /// Deterministic commitment to the prototype shielded state.
@@ -380,7 +417,7 @@ impl ChainState {
         outputs.sort_unstable();
 
         let mut hasher = blake3::Hasher::new();
-        hasher.update(b"HOREN_STATE_COMMITMENT_V1");
+        hasher.update(b"HOREN_STATE_COMMITMENT_V2");
         hasher.update(&(nullifiers.len() as u64).to_le_bytes());
         for item in nullifiers {
             hasher.update(&item);
@@ -390,15 +427,17 @@ impl ChainState {
             hasher.update(&item);
         }
         hasher.update(&self.accumulated_fees.units().to_le_bytes());
+        hasher.update(&self.total_issued.units().to_le_bytes());
         Hash32::new(*hasher.finalize().as_bytes())
     }
 
     /// Export the modeled state using reserved, deterministic storage keys.
     /// Prefixes: 0x01 = spent nullifier, 0x02 = output commitment,
-    /// 0x03 = accumulated fee total. This is an internal prototype schema.
+    /// 0x03 = accumulated fee total, 0x04 = branch cumulative issuance.
+    /// This is an internal prototype schema.
     pub fn storage_entries(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
         let mut entries = Vec::with_capacity(
-            self.spent_nullifiers.len() + self.output_commitments.len() + 1,
+            self.spent_nullifiers.len() + self.output_commitments.len() + 2,
         );
         for item in &self.spent_nullifiers {
             let mut key = Vec::with_capacity(33);
@@ -413,6 +452,7 @@ impl ChainState {
             entries.push((key, vec![1]));
         }
         entries.push((vec![0x03], self.accumulated_fees.units().to_le_bytes().to_vec()));
+        entries.push((vec![0x04], self.total_issued.units().to_le_bytes().to_vec()));
         entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         entries
     }
@@ -476,6 +516,12 @@ impl ChainState {
 
         Ok(())
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IssuanceError {
+    AmountOverflow,
+    SupplyCapExceeded,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -622,6 +668,40 @@ mod tests {
             ChainState::from_storage_entries(vec![(vec![0x01].into_iter().chain([7; 32]).collect(), vec![1])]),
             Err(StateDecodeError::InvalidValue)
         );
+    }
+
+    #[test]
+    fn branch_issuance_is_persisted_committed_and_hard_capped() {
+        let cap = Amount::from_units(1_000);
+        let mut state = ChainState::default();
+
+        state.apply_issuance(Amount::from_units(250), cap).unwrap();
+        assert_eq!(state.total_issued(), Amount::from_units(250));
+
+        let encoded = state.storage_entries();
+        let restored = ChainState::from_storage_entries(encoded).unwrap();
+        assert_eq!(restored.total_issued(), Amount::from_units(250));
+        assert_eq!(restored.state_commitment(), state.state_commitment());
+
+        assert_eq!(
+            state.apply_issuance(Amount::from_units(751), cap),
+            Err(IssuanceError::SupplyCapExceeded)
+        );
+        assert_eq!(state.total_issued(), Amount::from_units(250));
+
+        assert_eq!(
+            state.apply_issuance(Amount::from_units(u128::MAX), cap),
+            Err(IssuanceError::AmountOverflow)
+        );
+        assert_eq!(state.total_issued(), Amount::from_units(250));
+    }
+
+    #[test]
+    fn legacy_empty_state_without_issuance_metadata_defaults_to_zero() {
+        let restored = ChainState::from_storage_entries(vec![
+            (vec![0x03], 0u128.to_le_bytes().to_vec()),
+        ]).unwrap();
+        assert_eq!(restored.total_issued(), Amount::from_units(0));
     }
 
     #[test]
