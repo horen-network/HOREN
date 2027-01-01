@@ -51,7 +51,7 @@ A production chain manager must validate the full candidate branch and restore b
 
 ## Block and transaction validation still required
 
-This header/PoW/difficulty layer is not a complete block validator. HOREN still needs canonical block-body encoding, transaction and coinbase rules, proof verification, value conservation, transaction roots, authenticated state roots, issuance, maturity, mempool separation, and branch-aware connect/disconnect.
+This header/PoW/difficulty layer is not a complete block validator. HOREN still needs coinbase rules, production proof verification, value conservation, authenticated state roots, integrated issuance and maturity, mempool separation, and branch-aware connect/disconnect. Parameterized monetary arithmetic now exists separately, but it is not yet connected to block validation or persistent chain state.
 
 ## Test-network gate
 
@@ -64,4 +64,4 @@ The Rust `horen-validation` crate currently defines a bounded canonical block bo
 
 Block validation checks the transaction root, sequential contextual transaction application, duplicate nullifiers/output commitments, expiry/network, proof-verifier callback, fee overflow, state commitment, header context, and the supplied RandomX PoW engine. It evaluates against a cloned parent state and returns the resulting state only after all checks pass.
 
-This is a test-profile engineering boundary, not final economic or cryptographic consensus. The current transaction envelope has no real shielded proof system, the proof verifier is an interface, and the modeled state commitment is not a production authenticated note tree or value-conservation proof. Blocks currently have no coinbase/subsidy; issuance must be specified before a reward path can be activated. Mainnet parameters remain unselected.
+This is a test-profile engineering boundary, not final economic or cryptographic consensus. The current transaction envelope has no real shielded proof system, the proof verifier is an interface, and the modeled state commitment is not a production authenticated note tree or value-conservation proof. Blocks currently have no coinbase/subsidy integration. The separate consensus monetary module provides parameterized arithmetic for hard-cap subsidy scheduling, cap clamping, maximum coinbase claims, and founder vesting, but no final network parameters, genesis allocation, coinbase validation, branch-aware supply accounting, or cryptographic vesting enforcement is active. Mainnet parameters remain unselected.
