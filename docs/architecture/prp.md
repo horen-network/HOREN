@@ -1,9 +1,41 @@
 # Particle Redistribution Protocol (PRP)
 
-**Proposed and disabled.** Current concept: voluntary monthly redistribution of a defined portion of eligible funds to randomly selected registered holders. Percentage, eligibility, proof system, and randomness source are not selected.
+**Approved direction; inactive and not implemented.** PRP is a voluntary monthly protocol that redistributes existing HOREN to randomly selected registered participants. It never creates new coins. The owner selected anonymous credentials issued by multiple independent organizations as the eligibility direction. Public identity disclosure is not a protocol requirement.
 
-Requirements: explicit opt-in/exit; deterministic verifiability; unbiased selection resistant to block-producer, whale, registration, and beacon manipulation; Sybil resistance without public identity; privacy-compatible eligibility; defined snapshot/reorg, rounding, dust, minimum payout, exclusions, unclaimed funds; strict economic bounds; beacon outage/equivocation/withholding/shutdown behaviour.
+The authoritative specification is [Monetary and PRP Profile v1](monetary-prp-profile-v1.md).
 
-A public registry or balances undermine privacy. A private eligibility proof must prevent duplicate registrations and prove correct selection without revealing identity. This is a protocol research problem, not a generic random-number API.
+## Approved product decisions
 
-drand may be researched, not trusted by default. Specify threshold assumptions, operators, verification, timing, reorgs, fallback, and bias opportunities. No activation before complete specification, economic analysis, privacy proof, adversarial testing, and independent audit.
+- Monthly rounds.
+- Explicit opt-in by each contributor; no automatic wallet debit.
+- Randomly selected registered participants as recipients.
+- Multiple independent attesters issue anonymous uniqueness credentials.
+- Privacy-preserving eligibility proofs and epoch-scoped nullifiers.
+- Private payouts integrated with the shielded note model.
+- PRP redistributes existing value only.
+- PRP remains disabled until independent review and separate activation authorization.
+
+## Required protocol properties
+
+- Freeze the eligibility snapshot and contribution pool before randomness is knowable.
+- Use deterministic, verifiable selection; never use miner-controlled timestamps or developer-provided randomness as the sole entropy.
+- Prevent credential reuse within an epoch without linking users across epochs.
+- Bound contributor amounts, payout amounts, payout count, fees, and state growth.
+- Define minimum eligible population, exclusions, self-award policy, rounding, dust, and unclaimed rewards/carry-forward.
+- Handle attester outage, credential revocation/recovery, beacon withholding/equivocation, and chain reorganization safely.
+- Prove eligibility, selection, pool accounting, value conservation, and absence of hidden issuance with production zero-knowledge proofs.
+- Keep names, public identity mappings, balances, and sender-recipient payout graph private by default.
+
+## Sybil-resistance limitation
+
+Multiple independent attesters and anonymous credentials are the selected direction, not a proof of perfect personhood. Cryptography alone cannot establish that two anonymous credentials belong to two different physical humans. Security depends on the attesters' uniqueness policy, independence, threshold assumptions, collusion resistance, revocation and recovery design. Attesters must not control consensus, select recipients, or mint coins.
+
+A threshold such as 3-of-5 is only a candidate and is not approved.
+
+## Randomness
+
+A distributed threshold beacon such as drand may be evaluated, but no external beacon is selected or trusted by default. Specify independent operators, verification, round binding, withholding/equivocation, fallback, and migration. If randomness cannot be verified, pause or carry the round forward rather than selecting recipients through a predictable fallback.
+
+## Activation gate
+
+PRP stays disabled until the final language-neutral specification and vectors, credential/Sybil design, randomness protocol, production shielded proofs, payout proofs, reorg/restart tests, adversarial testing, independent privacy/cryptographic/economic/consensus reviews, and a separate explicit activation decision are complete.
