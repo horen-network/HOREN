@@ -1,0 +1,385 @@
+#![forbid(unsafe_code)]
+
+//! Canonical, bounded HOREN peer-to-peer wire framing.
+//!
+//! This crate defines message framing and the initial network/genesis
+//! handshake. It does NOT provide a socket transport, encryption, peer
+//! authentication, discovery, peer scoring, or block synchronization.
+//! Production networking should compose this codec with a reviewed transport
+//! such as rust-libp2p using Noise or TLS and a stream multiplexer.
+
+use horen_primitives::{Hash32, NetworkId};
+
+pub const FRAME_HEADER_LEN: usize = 32;
+pub const MAX_BLOCK_BODY_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_TRANSACTION_BYTES: usize = 69_682;
+pub const MAX_HEADERS_PER_MESSAGE: usize = 2_000;
+pub const MAX_INVENTORY_ITEMS: usize = 50_000;
+pub const MAX_LOCATOR_ITEMS: usize = 64;
+pub const MAX_REJECT_REASON_BYTES: usize = 256;
+pub const MAX_FRAME_PAYLOAD_BYTES: usize = FRAME_HEADER_LEN + MAX_BLOCK_BODY_BYTES + 170;
+
+const FRAME_DOMAIN: &[u8] = b"HOREN_P2P_FRAME_V1";
+const VERSION_PAYLOAD_LEN: usize = 74;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NetworkConfig {
+    magic: [u8; 4],
+    network_id: NetworkId,
+    genesis_hash: Hash32,
+    protocol_version: u16,
+    max_payload_bytes: usize,
+}
+
+impl NetworkConfig {
+    pub fn new(
+        magic: [u8; 4],
+        network_id: NetworkId,
+        genesis_hash: Hash32,
+        protocol_version: u16,
+        max_payload_bytes: usize,
+    ) -> Result<Self, ConfigError> {
+        if magic == [0; 4] { return Err(ConfigError::ZeroMagic); }
+        if genesis_hash.as_bytes() == &[0; 32] { return Err(ConfigError::ZeroGenesisHash); }
+        if protocol_version == 0 { return Err(ConfigError::ZeroProtocolVersion); }
+        if max_payload_bytes == 0 || max_payload_bytes > MAX_FRAME_PAYLOAD_BYTES {
+            return Err(ConfigError::InvalidPayloadLimit);
+        }
+        Ok(Self { magic, network_id, genesis_hash, protocol_version, max_payload_bytes })
+    }
+
+    pub const fn magic(&self) -> [u8; 4] { self.magic }
+    pub const fn network_id(&self) -> NetworkId { self.network_id }
+    pub const fn genesis_hash(&self) -> Hash32 { self.genesis_hash }
+    pub const fn protocol_version(&self) -> u16 { self.protocol_version }
+    pub const fn max_payload_bytes(&self) -> usize { self.max_payload_bytes }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConfigError {
+    ZeroMagic,
+    ZeroGenesisHash,
+    ZeroProtocolVersion,
+    InvalidPayloadLimit,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u16)]
+pub enum MessageKind {
+    Version = 1,
+    Verack = 2,
+    Ping = 3,
+    Pong = 4,
+    GetHeaders = 5,
+    Headers = 6,
+    GetBlock = 7,
+    Block = 8,
+    Inventory = 9,
+    GetData = 10,
+    Transaction = 11,
+    Reject = 12,
+}
+
+impl MessageKind {
+    fn from_u16(value: u16) -> Result<Self, FrameError> {
+        match value {
+            1 => Ok(Self::Version), 2 => Ok(Self::Verack), 3 => Ok(Self::Ping),
+            4 => Ok(Self::Pong), 5 => Ok(Self::GetHeaders), 6 => Ok(Self::Headers),
+            7 => Ok(Self::GetBlock), 8 => Ok(Self::Block), 9 => Ok(Self::Inventory),
+            10 => Ok(Self::GetData), 11 => Ok(Self::Transaction), 12 => Ok(Self::Reject),
+            _ => Err(FrameError::UnknownMessageKind),
+        }
+    }
+
+    pub const fn max_payload_len(self) -> usize {
+        match self {
+            Self::Version => VERSION_PAYLOAD_LEN,
+            Self::Verack => 0,
+            Self::Ping | Self::Pong => 8,
+            Self::GetHeaders => 1 + MAX_LOCATOR_ITEMS * 32 + 32,
+            Self::Headers => 4 + MAX_HEADERS_PER_MESSAGE * 170,
+            Self::GetBlock => 32,
+            Self::Block => 170 + MAX_BLOCK_BODY_BYTES,
+            Self::Inventory | Self::GetData => 4 + MAX_INVENTORY_ITEMS * 33,
+            Self::Transaction => MAX_TRANSACTION_BYTES,
+            Self::Reject => 2 + MAX_REJECT_REASON_BYTES,
+        }
+    }
+
+    fn validate_payload_len(self, len: usize) -> Result<(), FrameError> {
+        let valid = match self {
+            Self::Version => len == VERSION_PAYLOAD_LEN,
+            Self::Verack => len == 0,
+            Self::Ping | Self::Pong => len == 8,
+            Self::GetBlock => len == 32,
+            _ => len <= self.max_payload_len(),
+        };
+        if valid { Ok(()) } else { Err(FrameError::InvalidPayloadLength) }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Frame {
+    kind: MessageKind,
+    payload: Vec<u8>,
+}
+
+impl Frame {
+    pub fn new(kind: MessageKind, payload: Vec<u8>) -> Result<Self, FrameError> {
+        kind.validate_payload_len(payload.len())?;
+        Ok(Self { kind, payload })
+    }
+
+    pub const fn kind(&self) -> MessageKind { self.kind }
+    pub fn payload(&self) -> &[u8] { &self.payload }
+
+    /// Encode exactly one canonical frame. The checksum is the first four
+    /// bytes of BLAKE3(domain || fixed header fields || payload).
+    pub fn encode(&self, config: &NetworkConfig) -> Result<Vec<u8>, FrameError> {
+        self.kind.validate_payload_len(self.payload.len())?;
+        if self.payload.len() > config.max_payload_bytes { return Err(FrameError::PayloadTooLarge); }
+        let payload_len = u32::try_from(self.payload.len()).map_err(|_| FrameError::PayloadTooLarge)?;
+        let mut out = Vec::with_capacity(FRAME_HEADER_LEN + self.payload.len());
+        out.extend_from_slice(&config.magic);
+        out.extend_from_slice(&config.protocol_version.to_le_bytes());
+        out.extend_from_slice(config.network_id.as_bytes());
+        out.extend_from_slice(&(self.kind as u16).to_le_bytes());
+        out.extend_from_slice(&payload_len.to_le_bytes());
+        let sum = checksum(&config.magic, config.protocol_version, config.network_id, self.kind, payload_len, &self.payload);
+        out.extend_from_slice(&sum);
+        out.extend_from_slice(&self.payload);
+        Ok(out)
+    }
+
+    /// Decode one complete frame. Stream transports must read the fixed
+    /// header first, enforce its length, then read exactly that payload.
+    pub fn decode(config: &NetworkConfig, bytes: &[u8]) -> Result<Self, FrameError> {
+        if bytes.len() < FRAME_HEADER_LEN { return Err(FrameError::Truncated); }
+        if bytes[0..4] != config.magic { return Err(FrameError::WrongMagic); }
+        let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+        if version != config.protocol_version { return Err(FrameError::WrongProtocolVersion); }
+        if bytes[6..22] != config.network_id.as_bytes()[..] { return Err(FrameError::WrongNetwork); }
+        let kind = MessageKind::from_u16(u16::from_le_bytes([bytes[22], bytes[23]]))?;
+        let payload_len = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]) as usize;
+        if payload_len > config.max_payload_bytes { return Err(FrameError::PayloadTooLarge); }
+        kind.validate_payload_len(payload_len)?;
+        let expected_len = FRAME_HEADER_LEN.checked_add(payload_len).ok_or(FrameError::PayloadTooLarge)?;
+        if bytes.len() < expected_len { return Err(FrameError::Truncated); }
+        if bytes.len() > expected_len { return Err(FrameError::TrailingBytes); }
+        let payload = &bytes[FRAME_HEADER_LEN..];
+        let expected = checksum(&config.magic, version, config.network_id, kind, payload_len as u32, payload);
+        if bytes[28..32] != expected { return Err(FrameError::ChecksumMismatch); }
+        Ok(Self { kind, payload: payload.to_vec() })
+    }
+}
+
+fn checksum(magic: &[u8; 4], version: u16, network_id: NetworkId, kind: MessageKind, len: u32, payload: &[u8]) -> [u8; 4] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(FRAME_DOMAIN);
+    hasher.update(magic);
+    hasher.update(&version.to_le_bytes());
+    hasher.update(network_id.as_bytes());
+    hasher.update(&(kind as u16).to_le_bytes());
+    hasher.update(&len.to_le_bytes());
+    hasher.update(payload);
+    let mut result = [0u8; 4];
+    result.copy_from_slice(&hasher.finalize().as_bytes()[..4]);
+    result
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VersionMessage {
+    pub protocol_version: u16,
+    pub network_id: NetworkId,
+    pub genesis_hash: Hash32,
+    pub nonce: u64,
+    pub services: u64,
+    pub start_height: u64,
+}
+
+impl VersionMessage {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(VERSION_PAYLOAD_LEN);
+        out.extend_from_slice(&self.protocol_version.to_le_bytes());
+        out.extend_from_slice(self.network_id.as_bytes());
+        out.extend_from_slice(self.genesis_hash.as_bytes());
+        out.extend_from_slice(&self.nonce.to_le_bytes());
+        out.extend_from_slice(&self.services.to_le_bytes());
+        out.extend_from_slice(&self.start_height.to_le_bytes());
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, HandshakeError> {
+        if bytes.len() != VERSION_PAYLOAD_LEN { return Err(HandshakeError::MalformedVersion); }
+        let mut cursor = 0usize;
+        let protocol_version = take_u16(bytes, &mut cursor)?;
+        let network_id = NetworkId::new(take_array::<16>(bytes, &mut cursor)?);
+        let genesis_hash = Hash32::new(take_array::<32>(bytes, &mut cursor)?);
+        let nonce = take_u64(bytes, &mut cursor)?;
+        let services = take_u64(bytes, &mut cursor)?;
+        let start_height = take_u64(bytes, &mut cursor)?;
+        Ok(Self { protocol_version, network_id, genesis_hash, nonce, services, start_height })
+    }
+}
+
+fn take_array<const N: usize>(bytes: &[u8], cursor: &mut usize) -> Result<[u8; N], HandshakeError> {
+    let end = cursor.checked_add(N).ok_or(HandshakeError::MalformedVersion)?;
+    let value = bytes.get(*cursor..end).ok_or(HandshakeError::MalformedVersion)?
+        .try_into().map_err(|_| HandshakeError::MalformedVersion)?;
+    *cursor = end;
+    Ok(value)
+}
+fn take_u16(bytes: &[u8], cursor: &mut usize) -> Result<u16, HandshakeError> {
+    Ok(u16::from_le_bytes(take_array(bytes, cursor)?))
+}
+fn take_u64(bytes: &[u8], cursor: &mut usize) -> Result<u64, HandshakeError> {
+    Ok(u64::from_le_bytes(take_array(bytes, cursor)?))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HandshakeState { AwaitingVersion, AwaitingVerack, Established }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HandshakeError {
+    MalformedVersion, WrongProtocolVersion, WrongNetwork, WrongGenesis,
+    ZeroNonce, SelfConnection, UnexpectedVersion, UnexpectedVerack,
+}
+
+pub struct Handshake {
+    config: NetworkConfig,
+    local_nonce: u64,
+    state: HandshakeState,
+    remote_version: Option<VersionMessage>,
+}
+
+impl Handshake {
+    pub fn new(config: NetworkConfig, local_nonce: u64) -> Result<Self, HandshakeError> {
+        if local_nonce == 0 { return Err(HandshakeError::ZeroNonce); }
+        Ok(Self { config, local_nonce, state: HandshakeState::AwaitingVersion, remote_version: None })
+    }
+
+    pub const fn state(&self) -> HandshakeState { self.state }
+    pub const fn remote_version(&self) -> Option<VersionMessage> { self.remote_version }
+
+    /// The transport must already authenticate the remote peer. Version is
+    /// network negotiation, not identity proof.
+    pub fn accept_version(&mut self, remote: VersionMessage) -> Result<(), HandshakeError> {
+        if self.state != HandshakeState::AwaitingVersion { return Err(HandshakeError::UnexpectedVersion); }
+        if remote.protocol_version != self.config.protocol_version { return Err(HandshakeError::WrongProtocolVersion); }
+        if remote.network_id != self.config.network_id { return Err(HandshakeError::WrongNetwork); }
+        if remote.genesis_hash != self.config.genesis_hash { return Err(HandshakeError::WrongGenesis); }
+        if remote.nonce == 0 { return Err(HandshakeError::ZeroNonce); }
+        if remote.nonce == self.local_nonce { return Err(HandshakeError::SelfConnection); }
+        self.remote_version = Some(remote);
+        self.state = HandshakeState::AwaitingVerack;
+        Ok(())
+    }
+
+    /// Caller must send its own Verack after Version validation before accepting this acknowledgement.
+    pub fn accept_verack(&mut self) -> Result<(), HandshakeError> {
+        if self.state != HandshakeState::AwaitingVerack { return Err(HandshakeError::UnexpectedVerack); }
+        self.state = HandshakeState::Established;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrameError {
+    Truncated, WrongMagic, WrongProtocolVersion, WrongNetwork, UnknownMessageKind,
+    PayloadTooLarge, InvalidPayloadLength, TrailingBytes, ChecksumMismatch,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> NetworkConfig {
+        NetworkConfig::new(*b"HRN1", NetworkId::new([7; 16]), Hash32::new([9; 32]), 1, MAX_FRAME_PAYLOAD_BYTES).unwrap()
+    }
+
+    #[test]
+    fn ping_frame_round_trips() {
+        let config = config();
+        let frame = Frame::new(MessageKind::Ping, 42u64.to_le_bytes().to_vec()).unwrap();
+        let encoded = frame.encode(&config).unwrap();
+        assert_eq!(encoded.len(), FRAME_HEADER_LEN + 8);
+        assert_eq!(Frame::decode(&config, &encoded), Ok(frame));
+    }
+
+    #[test]
+    fn verack_is_empty_and_canonical() {
+        let config = config();
+        let frame = Frame::new(MessageKind::Verack, vec![]).unwrap();
+        assert_eq!(Frame::decode(&config, &frame.encode(&config).unwrap()), Ok(frame));
+    }
+
+    #[test]
+    fn wrong_network_magic_version_and_checksum_fail_closed() {
+        let config = config();
+        let frame = Frame::new(MessageKind::Ping, vec![0; 8]).unwrap();
+        let encoded = frame.encode(&config).unwrap();
+        let other = NetworkConfig::new(*b"HRN2", NetworkId::new([8; 16]), Hash32::new([10; 32]), 1, MAX_FRAME_PAYLOAD_BYTES).unwrap();
+        assert_eq!(Frame::decode(&other, &encoded), Err(FrameError::WrongMagic));
+        let mut bad_checksum = encoded.clone();
+        bad_checksum[FRAME_HEADER_LEN] ^= 1;
+        assert_eq!(Frame::decode(&config, &bad_checksum), Err(FrameError::ChecksumMismatch));
+        let mut wrong_version = encoded;
+        wrong_version[4] = 2;
+        assert_eq!(Frame::decode(&config, &wrong_version), Err(FrameError::WrongProtocolVersion));
+    }
+
+    #[test]
+    fn oversized_truncated_and_trailing_frames_are_rejected() {
+        let config = config();
+        let mut oversized = vec![0; FRAME_HEADER_LEN];
+        oversized[..4].copy_from_slice(b"HRN1");
+        oversized[4..6].copy_from_slice(&1u16.to_le_bytes());
+        oversized[6..22].copy_from_slice(&[7; 16]);
+        oversized[22..24].copy_from_slice(&(MessageKind::Block as u16).to_le_bytes());
+        oversized[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(Frame::decode(&config, &oversized), Err(FrameError::PayloadTooLarge));
+        let frame = Frame::new(MessageKind::Ping, vec![0; 8]).unwrap();
+        let mut truncated = frame.encode(&config).unwrap();
+        truncated.pop();
+        assert_eq!(Frame::decode(&config, &truncated), Err(FrameError::Truncated));
+        let mut trailing = frame.encode(&config).unwrap();
+        trailing.push(0);
+        assert_eq!(Frame::decode(&config, &trailing), Err(FrameError::TrailingBytes));
+    }
+
+    #[test]
+    fn version_payload_and_handshake_round_trip() {
+        let config = config();
+        let version = VersionMessage {
+            protocol_version: 1, network_id: config.network_id(),
+            genesis_hash: config.genesis_hash(), nonce: 100, services: 1, start_height: 0,
+        };
+        assert_eq!(VersionMessage::decode(&version.encode()), Ok(version));
+        let mut handshake = Handshake::new(config, 200).unwrap();
+        assert_eq!(handshake.state(), HandshakeState::AwaitingVersion);
+        handshake.accept_version(version).unwrap();
+        assert_eq!(handshake.state(), HandshakeState::AwaitingVerack);
+        handshake.accept_verack().unwrap();
+        assert_eq!(handshake.state(), HandshakeState::Established);
+    }
+
+    #[test]
+    fn handshake_rejects_wrong_genesis_and_self_connection() {
+        let config = config();
+        let mut handshake = Handshake::new(config, 200).unwrap();
+        let wrong_genesis = VersionMessage {
+            protocol_version: 1, network_id: config.network_id(),
+            genesis_hash: Hash32::new([3; 32]), nonce: 300, services: 0, start_height: 0,
+        };
+        assert_eq!(handshake.accept_version(wrong_genesis), Err(HandshakeError::WrongGenesis));
+        let self_peer = VersionMessage { genesis_hash: config.genesis_hash(), nonce: 200, ..wrong_genesis };
+        assert_eq!(handshake.accept_version(self_peer), Err(HandshakeError::SelfConnection));
+    }
+
+    #[test]
+    fn invalid_message_specific_lengths_are_rejected() {
+        assert_eq!(Frame::new(MessageKind::Ping, vec![0; 7]), Err(FrameError::InvalidPayloadLength));
+        assert_eq!(Frame::new(MessageKind::Verack, vec![0]), Err(FrameError::InvalidPayloadLength));
+        assert_eq!(Frame::new(MessageKind::Version, vec![0; 73]), Err(FrameError::InvalidPayloadLength));
+    }
+}

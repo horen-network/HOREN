@@ -1,0 +1,58 @@
+# HOREN P2P wire framing v1 (experimental)
+
+**Status: implemented codec prototype; not a deployed or authenticated P2P network protocol.**
+
+## Scope and trust boundary
+
+The Rust crate horen-network implements a deterministic frame envelope and the first Version/Verack handshake state machine. It does not open sockets, authenticate a peer identity, encrypt traffic, discover peers, relay inventory, request blocks, synchronize a chain, or enforce peer scoring. Never expose this codec directly to an untrusted public network without the encrypted authenticated transport and resource controls below.
+
+## Frame format
+
+All integer fields are little-endian. A frame is exactly one 32-byte fixed header followed by the declared payload:
+
+| Offset | Bytes | Field |
+|---:|---:|---|
+| 0 | 4 | Network magic, selected per network |
+| 4 | 2 | Exact protocol version |
+| 6 | 16 | Network ID |
+| 22 | 2 | Message kind |
+| 24 | 4 | Payload length |
+| 28 | 4 | BLAKE3 checksum prefix |
+| 32 | variable | Payload |
+
+Checksum: first four bytes of BLAKE3("HOREN_P2P_FRAME_V1" || magic || version || network_id || kind || payload_length || payload). The checksum detects accidental corruption; it is not authentication or a MAC. Authentication and confidentiality belong to the transport layer.
+
+Unknown message kinds, wrong network magic/ID, wrong protocol version, invalid message-specific lengths, oversized frames, truncated frames, trailing bytes, and checksum mismatch fail closed. The codec caps a block message at a 170-byte header plus 4 MiB body. Header batches, inventory batches, locators, transactions, and reject reasons have explicit maximums in code.
+
+## Initial message identifiers
+
+| ID | Message | Purpose |
+|---:|---|---|
+| 1 | Version | Protocol, network, genesis, nonce, services, start height |
+| 2 | Verack | Acknowledge the version exchange |
+| 3 / 4 | Ping / Pong | Liveness nonce |
+| 5 / 6 | GetHeaders / Headers | Header synchronization |
+| 7 / 8 | GetBlock / Block | Block retrieval |
+| 9 / 10 | Inventory / GetData | Object announcement and retrieval |
+| 11 | Transaction | Transaction relay |
+| 12 | Reject | Bounded protocol rejection reason |
+
+Only the generic frame envelope and Version payload are currently encoded/decoded by the Rust crate. Other payload schemas are reserved identifiers with limits, not yet implemented wire messages. A release must add canonical payload codecs and vectors for every enabled message before advertising support.
+
+## Version handshake
+
+The 74-byte Version payload contains protocol version, network ID, genesis hash, connection nonce, service flags, and claimed start height. The state machine accepts Version only once, checks exact protocol/network/genesis equality, rejects zero or self-connection nonces, and permits Verack only after a valid Version.
+
+The claimed start height is peer-provided metadata, not proof of chain validity. A node must not trust it for consensus or select a chain from it.
+
+The handshake assumes the transport already authenticated the remote peer. A Version message is not identity proof. The current state machine also does not implement timeouts, duplicate-peer resolution, or multi-peer nonce tracking.
+
+## Transport decision
+
+Candidate transport: rust-libp2p 0.57.1 (MIT, Rust 1.88 minimum), with TCP and QUIC, Noise or TLS 1.3 authenticated encryption, Yamux stream multiplexing, Identify, Kademlia peer discovery, connection limits, and request/response for block/header sync. Keep HOREN's application message identifiers and validation independent from the transport library. Pin exact crate versions and commit Cargo.lock before building distributable nodes.
+
+Do not hand-roll encryption, peer identity, NAT traversal, or multiplexing. Do not use unauthenticated gossipsub as a substitute for block validation. Peer-received objects remain untrusted until the full HOREN validator accepts them.
+
+## Public-network gates
+
+Before public testnet: complete all payload codecs, transport integration, handshake timeouts, inbound/outbound limits, peer scoring, address diversity, eclipse/Sybil mitigations, sync scheduling, reorg-safe sync, mempool separation, anti-amplification rules, fuzzing, multi-node partition/restart tests, and network metadata threat review. Public testnet also remains blocked on genesis and consensus parameters.

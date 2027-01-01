@@ -40,3 +40,16 @@ The upstream `.github/workflows/ci.yml` is retained with its original Bitcoin Co
 Before copying/adapting code, record the immutable upstream commit, exact files, cryptographic hashes, license, modifications, security review, and rationale. Preserve copyright/license notices. Research targets only (not approved for code import): Monero https://github.com/monero-project/monero ; Zcash https://github.com/zcash/zcash ; Orchard https://github.com/zcash/orchard ; Halo 2 https://github.com/zcash/halo2 ; Elements https://github.com/ElementsProject/elements ; drand https://github.com/drand/drand .
 
 Do not assume these projects' cryptography, consensus, code, or licenses are directly interoperable.
+
+
+## Additional architecture research (2027-01)
+
+The following projects were reviewed as architectural references for the current P2P and node-integration work. This is not a code-import record; no source files from these repositories were copied in the P2P frame-codec update.
+
+- **ZcashFoundation/Zebra** — independent Rust full-node architecture; staged structural, semantic and contextual validation, persistent finalized state, and competing-chain handling. Reference: https://github.com/ZcashFoundation/zebra and https://zebra.zfnd.org/next/
+- **tari-project/tari** — modular base-node, consensus, P2P, wallet and miner decomposition; RandomX and node service architecture. Reference: https://github.com/tari-project/tari and https://rfc.tari.com/RFC-0111_BaseNodeArchitecture
+- **monero-project/monero** — mature production PoW chain, RandomX integration, peer protocol and wallet/network privacy threat surfaces. Reference: https://github.com/monero-project/monero. Treat as architectural research unless a future file-level license and provenance review approves reuse.
+- **libp2p/rust-libp2p** — transport security, authenticated peer identity, stream multiplexing, peer discovery and request/response building blocks. Candidate released crate version reviewed: 0.57.1; MIT. Reference: https://github.com/libp2p/rust-libp2p
+- **zcash/halo2 and zcash/orchard** — mature shielded proof-system and transaction-construction references. They are not drop-in HOREN circuits; adapting them would require a separate protocol, circuit, key, parameter, audit, and license decision. References: https://github.com/zcash/halo2 and https://github.com/zcash/orchard
+
+The HOREN P2P wire envelope is an original implementation in this repository. Its transport integration should use libp2p rather than hand-rolling encryption, peer authentication, NAT traversal, or multiplexing. Any future import must pin immutable upstream revisions, retain all notices, and document exact modified files.

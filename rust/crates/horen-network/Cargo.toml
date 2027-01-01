@@ -1,0 +1,14 @@
+[package]
+name = "horen-network"
+version = "0.1.0"
+description = "Bounded canonical P2P frame codec and network handshake for HOREN"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+blake3 = "=1.8.9"
+horen-primitives = { path = "../horen-primitives" }
+
+[lints]
+workspace = true
