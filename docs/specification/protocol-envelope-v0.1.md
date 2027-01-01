@@ -27,7 +27,7 @@ No trailing bytes are permitted. Unknown versions, truncation, invalid counts, o
 
 ## 3. Experimental bounds
 
-For this prototype: 1–64 nullifiers; 1–64 output commitments; proof length 1–65,536 bytes; fee container u128 with checked arithmetic. Expiry is inclusive: reject if current height is greater than expiry_height. These are provisional testnet engineering bounds, not mainnet constants. Denomination, supply, issuance, fee market, block limits and proof system remain unspecified.
+For this prototype: 1–64 nullifiers; 1–64 output commitments; proof length 1–65,536 bytes; maximum encoded envelope 69,682 bytes; fee container u128 with checked arithmetic. The decoder rejects a larger input before parsing or allocating variable-length fields. Expiry is inclusive: reject if current height is greater than expiry_height. These are provisional testnet engineering bounds, not mainnet constants. Denomination, supply, issuance, fee market, block limits and proof system remain unspecified.
 
 ## 4. State transition
 

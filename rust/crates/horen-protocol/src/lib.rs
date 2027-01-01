@@ -14,6 +14,7 @@ pub const TRANSACTION_VERSION: u16 = 1;
 pub const MAX_NULLIFIERS: usize = 64;
 pub const MAX_OUTPUT_COMMITMENTS: usize = 64;
 pub const MAX_PROOF_BYTES: usize = 65_536;
+pub const MAX_ENCODED_TRANSACTION_BYTES: usize = 69_682;
 
 /// Canonical shielded transaction envelope. Amounts and recipients are not
 /// exposed in this public envelope; the proof is opaque to this crate.
@@ -152,6 +153,10 @@ impl ShieldedTransaction {
 
     /// Decode one canonical envelope. Trailing and oversized data fail closed.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        if bytes.len() > MAX_ENCODED_TRANSACTION_BYTES {
+            return Err(DecodeError::TooLarge);
+        }
+
         let mut cursor = Cursor { bytes, pos: 0 };
 
         let version = cursor.u16()?;
@@ -223,6 +228,7 @@ pub enum TransactionError {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DecodeError {
+    TooLarge,
     Truncated,
     UnsupportedVersion,
     InvalidNullifierCount,
@@ -422,6 +428,59 @@ mod tests {
             ShieldedTransaction::decode(&encoded[..encoded.len() - 1]),
             Err(DecodeError::Truncated)
         );
+    }
+
+
+    #[test]
+    fn decoder_enforces_count_proof_and_total_size_bounds() {
+        let mut invalid_count = test_transaction(NetworkId::new([8; 16]), 1, 2)
+            .encode()
+            .unwrap();
+        invalid_count[42..44].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert_eq!(
+            ShieldedTransaction::decode(&invalid_count),
+            Err(DecodeError::InvalidNullifierCount)
+        );
+
+        let mut invalid_proof_length = test_transaction(NetworkId::new([8; 16]), 1, 2)
+            .encode()
+            .unwrap();
+        invalid_proof_length[46..50]
+            .copy_from_slice(&((MAX_PROOF_BYTES as u32) + 1).to_le_bytes());
+        assert_eq!(
+            ShieldedTransaction::decode(&invalid_proof_length),
+            Err(DecodeError::InvalidProofLength)
+        );
+
+        let oversized = vec![0; MAX_ENCODED_TRANSACTION_BYTES + 1];
+        assert_eq!(
+            ShieldedTransaction::decode(&oversized),
+            Err(DecodeError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn maximum_bounded_transaction_round_trips() {
+        let network = NetworkId::new([8; 16]);
+        let nullifiers = (0..MAX_NULLIFIERS)
+            .map(|value| Hash32::new([value as u8; 32]))
+            .collect();
+        let output_commitments = (0..MAX_OUTPUT_COMMITMENTS)
+            .map(|value| Hash32::new([(value as u8) + 128; 32]))
+            .collect();
+        let transaction = ShieldedTransaction::new(
+            network,
+            BlockHeight::new(100),
+            Amount::from_units(0),
+            nullifiers,
+            output_commitments,
+            vec![0; MAX_PROOF_BYTES],
+        )
+        .unwrap();
+
+        let encoded = transaction.encode().unwrap();
+        assert_eq!(encoded.len(), MAX_ENCODED_TRANSACTION_BYTES);
+        assert_eq!(ShieldedTransaction::decode(&encoded), Ok(transaction));
     }
 
     #[test]
