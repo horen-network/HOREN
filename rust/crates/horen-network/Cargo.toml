@@ -1,7 +1,7 @@
 [package]
 name = "horen-network"
 version = "0.1.0"
-description = "Bounded canonical P2P frame codec and network handshake for HOREN"
+description = "Bounded canonical P2P protocol codecs and libp2p transport foundation for HOREN"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true

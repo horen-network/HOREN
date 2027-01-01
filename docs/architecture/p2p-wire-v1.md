@@ -4,7 +4,7 @@
 
 ## Scope and trust boundary
 
-The Rust crate horen-network implements a deterministic frame envelope and the first Version/Verack handshake state machine. It does not open sockets, authenticate a peer identity, encrypt traffic, discover peers, relay inventory, request blocks, synchronize a chain, or enforce peer scoring. Never expose this codec directly to an untrusted public network without the encrypted authenticated transport and resource controls below.
+The Rust crate horen-network implements a deterministic frame envelope, canonical application-payload codecs, a Version/Verack handshake state machine, and a libp2p Swarm builder. The Swarm builder configures encrypted authenticated TCP/QUIC transports and peer behaviours, but no listener or long-running service is started automatically. The repository does not yet provide an operational node runtime, peer scoring, durable peer discovery, block/transaction request scheduling, or chain synchronization. Never expose an application codec without the full validation and resource-control pipeline.
 
 ## Frame format
 

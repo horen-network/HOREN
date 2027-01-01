@@ -6,7 +6,7 @@
 use horen_consensus::{BlockHeader, HEADER_ENCODED_LEN};
 use horen_primitives::Hash32;
 use horen_protocol::ShieldedTransaction;
-use horen_validation::{BlockBody, MAX_BLOCK_BODY_BYTES};
+use horen_validation::BlockBody;
 use crate::{
     MAX_HEADERS_PER_MESSAGE, MAX_INVENTORY_ITEMS, MAX_LOCATOR_ITEMS,
     MAX_REJECT_REASON_BYTES, MAX_TRANSACTION_BYTES,
@@ -210,7 +210,7 @@ impl RejectMessage {
 mod tests {
     use super::*;
     use horen_consensus::{BlockHeight, PowTarget};
-    use horen_primitives::NetworkId;
+    use horen_primitives::{Amount, BlockHeight, NetworkId};
 
     fn header(n: u8) -> BlockHeader {
         BlockHeader::new(NetworkId::new([1; 16]), BlockHeight::new(n as u64),
@@ -247,6 +247,18 @@ mod tests {
         let encoded = message.encode().unwrap();
         assert_eq!(BlockMessage::decode(&encoded), Ok(message));
         assert_eq!(BlockMessage::decode(&encoded[..169]), Err(WireMessageError::Truncated));
+    }
+
+    #[test]
+    fn transaction_payload_round_trips_through_the_canonical_protocol_decoder() {
+        let transaction = ShieldedTransaction::new(
+            NetworkId::new([5; 16]), BlockHeight::new(99), Amount::from_units(7),
+            vec![Hash32::new([6; 32])], vec![Hash32::new([7; 32])], vec![8, 9, 10],
+        ).unwrap();
+        let message = TransactionMessage { transaction };
+        let encoded = message.encode().unwrap();
+        assert_eq!(TransactionMessage::decode(&encoded), Ok(message));
+        assert_eq!(TransactionMessage::decode(&[0; MAX_TRANSACTION_BYTES + 1]), Err(WireMessageError::InvalidLength));
     }
 
     #[test]

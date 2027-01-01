@@ -13,8 +13,8 @@ mod messages;
 pub use messages::{BlockMessage, GetBlockRequest, GetHeadersRequest, HeaderBatch, InventoryItem, InventoryKind, InventoryMessage, PingMessage, RejectMessage, TransactionMessage, WireMessageError};
 
 pub const FRAME_HEADER_LEN: usize = 32;
-pub const MAX_BLOCK_BODY_BYTES: usize = 4 * 1024 * 1024;
-pub const MAX_TRANSACTION_BYTES: usize = 69_682;
+pub const MAX_BLOCK_BODY_BYTES: usize = horen_validation::MAX_BLOCK_BODY_BYTES;
+pub const MAX_TRANSACTION_BYTES: usize = horen_protocol::MAX_ENCODED_TRANSACTION_BYTES;
 pub const MAX_HEADERS_PER_MESSAGE: usize = 2_000;
 pub const MAX_INVENTORY_ITEMS: usize = 50_000;
 pub const MAX_LOCATOR_ITEMS: usize = 64;
