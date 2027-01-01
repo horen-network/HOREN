@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/horen-primitives", "crates/horen-protocol", "crates/horen-consensus"]
+members = ["crates/horen-primitives", "crates/horen-protocol", "crates/horen-consensus", "crates/horen-policy"]
 
 [workspace.package]
 edition = "2024"

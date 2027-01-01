@@ -27,6 +27,8 @@ The target recovery model is threshold-based owner-selected guardians, with a pr
 
 FROST (RFC 9591) is a candidate threshold-signature protocol, not an automatic choice. Its key-generation and corruption assumptions must be assessed against HOREN's guardian model and the selected curve. It does not by itself define recovery, timelocks, policy state, or guardian governance.
 
+The first Rust policy prototype uses a per-transaction cap, a genesis-aligned fixed-height periodic cap, and step-up authorization when a transfer is strictly greater than an owner-selected threshold. This epoch cap is deliberately not a rolling window; it has a boundary-burst trade-off. Cryptographic proofs, policy commitments, branch-state integration and recovery remain unimplemented.
+
 ## Required tests
 
 Stolen-key spend attempt; malicious wallet bypass; guardian collusion; guardian loss; compromised guardian; hostile policy downgrade; recovery race; chain reorganization during recovery; cancellation abuse; coercion; and metadata leakage.
