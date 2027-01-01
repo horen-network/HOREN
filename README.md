@@ -1,48 +1,73 @@
 # HOREN
 
-HOREN is an independent Layer 1 cryptocurrency and peer-to-peer network in protocol design. This repository contains the Bitcoin Core-derived node foundation plus HOREN's protocol manifest, architecture, threat model, decision records, and validation tooling.
+**An independent Layer 1 protocol focused on privacy, resilient ownership, and transparent rules.**
 
-> **Experimental protocol-design stage. Not a public HOREN testnet or mainnet. Do not use real funds.**
+HOREN is an experimental cryptocurrency and peer-to-peer network project. Its goal is to develop an independent protocol—not a token deployed on another network and not a rebranded existing coin.
 
-## Defining requirements
+> **Current status:** protocol design and engineering foundations. There is no production network, public testnet, audited wallet, or asset for real-world use. Do not send funds or treat proposed features as implemented.
 
-- **Privacy by Default:** transaction privacy is the normal protocol path, not an optional wallet mode. The cryptographic construction requires research and independent review.
-- **Self-Defending Money:** owner-defined limits, step-up authorization, unusual-transfer safeguards, compromised-key containment, and recovery without a central administrator. Wallet-only checks are insufficient against a stolen signing key.
-- **Particle Redistribution Protocol (PRP):** proposed voluntary monthly redistribution to eligible registered holders. It remains disabled until opt-in, private eligibility, Sybil resistance, unbiased randomness, and economic bounds are specified and audited.
+## Core design goals
 
-## Independent protocol requirement
+### Privacy by Default
 
-HOREN must define its own genesis, network parameters, consensus, issuance, fees, addresses, transaction rules, privacy system, and wallet authorization semantics. Bitcoin Core is a node-engine starting point—not the finished HOREN protocol. Existing Bitcoin defaults must never silently become HOREN consensus decisions.
+Privacy is intended to be the normal transaction path, not an optional wallet setting. The design must consider sender and recipient privacy, amount confidentiality, transaction-graph leakage, wallet scanning, and network metadata. The cryptographic construction is not yet selected and must receive independent review.
 
-## Repository map
+### Self-Defending Money
 
-- `src/`, `test/`, `doc/`, `depends/`: imported Bitcoin Core node/build/test foundation.
-- `spec/protocol.json` and `spec/protocol.schema.json`: machine-readable draft manifest and structural contract; unsettled values deliberately null.
-- `spec/test-vectors/`: requirements for future language-neutral consensus vectors.
-- `docs/architecture/`, `docs/security/`, `docs/adr/`, `docs/research/`, `docs/specification/`: architecture, threat model, decisions, research, and requirement traceability.
-- `tools/horen_spec/` and `tests/horen_spec/`: fail-closed manifest guardrails and regression tests.
+Funds should be protected by owner-defined spending limits, additional authorization for sensitive transfers, safeguards for unusual activity, compromised-key containment, and recovery without a central administrator. These protections must not depend only on wallet interface checks that an attacker with a stolen key can bypass.
 
-## Validate
+### Particle Redistribution Protocol (PRP)
 
-Python 3.10+, no third-party dependencies:
+PRP is a proposed, voluntary redistribution mechanism for participating holders. It is not active. Eligibility, opt-in and exit, privacy, Sybil resistance, randomness, economic limits, and payout rules must be specified and independently reviewed before any implementation or activation.
+
+## What is—and is not—decided
+
+The project has established its design goals and engineering constraints. The following protocol decisions remain open:
+
+- Consensus and finality.
+- Transaction and state model.
+- Genesis, issuance, supply, and fee policy.
+- Privacy construction and cryptographic parameters.
+- Key authorization and decentralized recovery.
+- Peer-to-peer protocol and network parameters.
+- PRP economics and randomness.
+
+Open decisions are intentionally not filled with inherited defaults. A feature is not considered implemented merely because it appears in a design document.
+
+## Repository guide
+
+| Path | Purpose |
+|---|---|
+| `spec/` | Machine-readable draft manifest, schema, and future test-vector requirements |
+| `docs/architecture/` | Protocol architecture and design constraints |
+| `docs/security/` | Threat models, recovery analysis, and security review requirements |
+| `docs/adr/` | Architecture Decision Records and unresolved decisions |
+| `docs/research/` | Comparative research and evaluation criteria |
+| `docs/development/` | Implementation stages, release gates, and repository governance |
+| `src/`, `test/`, `depends/` | Current node-engine source, test, and build foundation; provenance and licensing are documented separately |
+| `tools/horen_spec/`, `tests/horen_spec/` | Manifest validator and regression tests |
+
+## Validate the current specification
+
+Requirements: Python 3.10 or newer. The specification checks use only the Python standard library.
 
 ```bash
 python3 -m unittest discover -s tests/horen_spec -v
 python3 tools/horen_spec/validate.py spec/protocol.json
 ```
 
-Passing confirms only manifest consistency and safety gates—not node implementation, cryptographic soundness, or launch readiness.
+A passing result verifies only the manifest's structural and safety invariants. It does not establish consensus correctness, cryptographic security, node readiness, or launch readiness.
 
-## Upstream and licensing
+## How decisions and contributions work
 
-The initial node source was imported from official `bitcoin/bitcoin`. Bitcoin Core is MIT-licensed. Preserve upstream notices and [COPYING](COPYING). See [UPSTREAM.md](UPSTREAM.md) before importing other code.
+Ideas, issues, and code proposals are welcome. Changes to the protected `main` branch must be submitted as pull requests. Only project maintainers decide whether a proposal is accepted and merged. Opening a pull request does not imply approval.
 
-## Engineering rules
+Before implementation, proposals should explain the problem, alternatives, security and privacy implications, tests, and any unresolved assumptions. See [Contributing](CONTRIBUTING.md), [repository governance](docs/development/repository-governance.md), and the [implementation plan](docs/development/implementation-plan.md).
 
-- Consensus-critical logic is deterministic, bounded, and independently testable.
-- No LLM, API, remote service, or privileged operator decides consensus validity.
-- Do not invent cryptographic primitives or introduce hidden premine/supply/admin defaults.
-- Every protocol change needs specification, threat analysis, negative tests, and review.
-- Mainnet and real-value use remain blocked until release gates pass.
+## Security and responsible disclosure
 
-Read the [architecture overview](docs/architecture/overview.md), [consensus evaluation](docs/architecture/consensus-evaluation.md), [privacy requirements](docs/architecture/privacy-requirements.md), [threat model](docs/security/threat-model.md), [PRP abuse cases](docs/security/prp-abuse-cases.md), [implementation plan](docs/development/implementation-plan.md), [CI policy](docs/development/ci-policy.md), and [protocol manifest](spec/protocol.json).
+Do not publish exploitable vulnerabilities, private keys, recovery secrets, or sensitive user data in public issues or pull requests. Follow [SECURITY.md](SECURITY.md) for reporting guidance.
+
+## Licensing and source provenance
+
+This repository contains third-party source components. Their original copyright and license notices must remain intact. See [COPYING](COPYING) and [UPSTREAM.md](UPSTREAM.md) for the source provenance and licensing record.
