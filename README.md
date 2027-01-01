@@ -47,7 +47,7 @@ Open decisions are intentionally not filled with inherited defaults. A feature i
 | `docs/security/` | Threat models, recovery analysis, and security review requirements |
 | `docs/adr/` | Architecture Decision Records and unresolved decisions |
 | `docs/development/` | Implementation stages, release gates, and repository governance |
-| `src/`, `test/`, `depends/` | Current node-engine source, test, and build foundation; provenance and licensing are documented separately |
+| `src/`, `test/`, `depends/` | Legacy Bitcoin Core-derived source and build foundation; not an HOREN protocol node |\n| `rust/` | Clean Rust workspace for the independent HOREN implementation; currently protocol-neutral primitives only |
 | `tools/horen_spec/`, `tests/horen_spec/` | Manifest validator and regression tests |
 
 ## Validate the current specification
@@ -63,7 +63,7 @@ A passing result verifies only the manifest's structural and safety invariants. 
 
 ## How decisions and contributions work
 
-Ideas, issues, and code proposals are welcome. The intended workflow is pull-request-only, with merge decisions reserved to project maintainers. **GitHub branch protection is active** through the `HOREN-main-protection` ruleset on `main`. The ruleset requires pull requests, prevents branch deletion and force-pushes, and requires linear history. See [repository governance](docs/development/repository-governance.md). Opening a pull request does not imply approval.
+Ideas, issues, and code proposals are welcome. The intended workflow is reviewed changes with merge decisions reserved to project maintainers. Branch-protection settings are managed in GitHub and must be checked before each release; direct pushes may be possible when protection is disabled. See [repository governance](docs/development/repository-governance.md). Opening a pull request does not imply approval.
 
 Before implementation, proposals should explain the problem, alternatives, security and privacy implications, tests, and any unresolved assumptions. See [Contributing](CONTRIBUTING.md), [repository governance](docs/development/repository-governance.md), the [stage-gated implementation plan](docs/development/implementation-plan.md), and the [engineering workstreams](docs/development/workstream-plan-v1.md).
 
