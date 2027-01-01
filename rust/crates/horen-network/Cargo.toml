@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+libp2p = { version = "=0.57.1", default-features = false, features = ["tokio", "tcp", "quic", "noise", "yamux", "gossipsub", "identify", "ping", "kad", "macros", "ed25519"] }
 blake3 = "=1.8.9"
 horen-primitives = { path = "../horen-primitives" }
 

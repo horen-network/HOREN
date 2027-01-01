@@ -383,3 +383,108 @@ mod tests {
         assert_eq!(Frame::new(MessageKind::Version, vec![0; 73]), Err(FrameError::InvalidPayloadLength));
     }
 }
+
+
+// ---- Authenticated transport foundation (rust-libp2p) --------------------
+
+use libp2p::{
+    gossipsub, identify, kad, noise, ping, tcp, yamux,
+    swarm::{NetworkBehaviour, Swarm, SwarmBuilder},
+};
+
+/// Combined peer behaviour. Every incoming application frame remains
+/// untrusted and must pass HOREN's network, framing and consensus validation.
+#[derive(NetworkBehaviour)]
+pub struct HorenBehaviour {
+    pub gossip: gossipsub::Behaviour,
+    pub identify: identify::Behaviour,
+    pub ping: ping::Behaviour,
+    pub discovery: kad::Behaviour<kad::store::MemoryStore>,
+}
+
+/// Construct a libp2p swarm with authenticated encrypted TCP (Noise/Yamux)
+/// and QUIC transport. The caller must run a Tokio executor and continuously
+/// poll the returned Swarm; this function does not start a node task.
+pub fn build_swarm(
+    identity: libp2p::identity::Keypair,
+) -> Result<Swarm<HorenBehaviour>, Box<dyn std::error::Error + Send + Sync>> {
+    let swarm = SwarmBuilder::with_existing_identity(identity)
+        .with_tokio()
+        .with_tcp(
+            tcp::Config::default(),
+            noise::Config::new,
+            yamux::Config::default,
+        )?
+        .with_quic()
+        .with_behaviour(|key| {
+            let peer_id = key.public().to_peer_id();
+            let gossip_config = gossipsub::ConfigBuilder::default()
+                .validation_mode(gossipsub::ValidationMode::Strict)
+                .max_transmit_size(MAX_FRAME_PAYLOAD_BYTES + FRAME_HEADER_LEN)
+                .build()
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            let gossip = gossipsub::Behaviour::new(
+                gossipsub::MessageAuthenticity::Signed(key.clone()),
+                gossip_config,
+            )
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+            let identify = identify::Behaviour::new(identify::Config::new(
+                "/horen/1.0.0".to_owned(),
+                key.public(),
+            ));
+            let ping = ping::Behaviour::default();
+            let discovery = kad::Behaviour::new(
+                peer_id,
+                kad::store::MemoryStore::new(peer_id),
+            );
+            Ok(HorenBehaviour { gossip, identify, ping, discovery })
+        })?
+        .build();
+    Ok(swarm)
+}
+
+/// Network-scoped topics prevent accidental cross-network gossip. Topic
+/// names include the full 128-bit network ID, not a display ticker.
+#[derive(Clone)]
+pub struct HorenTopics {
+    pub blocks: gossipsub::IdentTopic,
+    pub transactions: gossipsub::IdentTopic,
+}
+
+impl HorenTopics {
+    pub fn new(network_id: NetworkId) -> Self {
+        let suffix: String = network_id.as_bytes().iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Self {
+            blocks: gossipsub::IdentTopic::new(format!("horen/{suffix}/blocks/v1")),
+            transactions: gossipsub::IdentTopic::new(format!("horen/{suffix}/transactions/v1")),
+        }
+    }
+
+    pub fn subscribe(&self, swarm: &mut Swarm<HorenBehaviour>) -> Result<(), gossipsub::SubscriptionError> {
+        swarm.behaviour_mut().gossip.subscribe(&self.blocks)?;
+        swarm.behaviour_mut().gossip.subscribe(&self.transactions)?;
+        Ok(())
+    }
+}
+
+/// Publish a fully encoded HOREN frame to the supplied network-scoped topic.
+/// Publishing is relay only: recipients must decode and fully validate it.
+pub fn publish_frame(
+    swarm: &mut Swarm<HorenBehaviour>,
+    topic: &gossipsub::IdentTopic,
+    frame: &Frame,
+    config: &NetworkConfig,
+) -> Result<gossipsub::MessageId, PublishFrameError> {
+    let bytes = frame.encode(config).map_err(PublishFrameError::Frame)?;
+    swarm.behaviour_mut().gossip
+        .publish(topic.clone(), bytes)
+        .map_err(PublishFrameError::Publish)
+}
+
+#[derive(Debug)]
+pub enum PublishFrameError {
+    Frame(FrameError),
+    Publish(gossipsub::PublishError),
+}

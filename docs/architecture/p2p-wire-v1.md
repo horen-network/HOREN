@@ -49,7 +49,7 @@ The handshake assumes the transport already authenticated the remote peer. A Ver
 
 ## Transport decision
 
-Candidate transport: rust-libp2p 0.57.1 (MIT, Rust 1.88 minimum), with TCP and QUIC, Noise or TLS 1.3 authenticated encryption, Yamux stream multiplexing, Identify, Kademlia peer discovery, connection limits, and request/response for block/header sync. Keep HOREN's application message identifiers and validation independent from the transport library. Pin exact crate versions and commit Cargo.lock before building distributable nodes.
+Transport foundation now uses rust-libp2p 0.57.1 (MIT, Rust 1.88 minimum) with TCP + Noise + Yamux and QUIC, signed Gossipsub, Identify, Ping, and Kademlia memory-store discovery. HOREN application topics are namespaced by the full network ID. This is a transport/peer-behaviour foundation only: the repository does not yet run a long-lived swarm task, persist peer records, apply peer scoring/connection limits, or implement request/response block and header synchronization. Keep HOREN's application message identifiers and validation independent from the transport library. Pin exact crate versions and commit Cargo.lock before building distributable nodes.
 
 Do not hand-roll encryption, peer identity, NAT traversal, or multiplexing. Do not use unauthenticated gossipsub as a substitute for block validation. Peer-received objects remain untrusted until the full HOREN validator accepts them.
 
