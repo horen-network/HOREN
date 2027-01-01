@@ -317,7 +317,7 @@ impl ChainState {
         for (key, value) in entries {
             match key.as_slice() {
                 [0x01, rest @ ..] if rest.len() == 32 => {
-                    if value.as_slice() != [1] {
+                    if value.as_slice() != &[1] {
                         return Err(StateDecodeError::InvalidValue);
                     }
                     let bytes: [u8; 32] = rest.try_into().map_err(|_| StateDecodeError::InvalidKey)?;
@@ -326,7 +326,7 @@ impl ChainState {
                     }
                 }
                 [0x02, rest @ ..] if rest.len() == 32 => {
-                    if value.as_slice() != [1] {
+                    if value.as_slice() != &[1] {
                         return Err(StateDecodeError::InvalidValue);
                     }
                     let bytes: [u8; 32] = rest.try_into().map_err(|_| StateDecodeError::InvalidKey)?;

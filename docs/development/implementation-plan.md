@@ -74,7 +74,8 @@ This is a stage-gated plan, not a promise of a delivery date. Work must stop at 
 ## Stage 5 — monetary policy
 
 **Work**
-- Define base units, precision, supply bounds, genesis allocation, issuance, fees, rounding and reward distribution.
+- Define base units, precision, supply bounds, genesis allocation (including the parameterized Founder Allocation descriptor), issuance, fees, rounding and reward distribution.
+- Specify Founder Allocation as a genesis-only issuance with consensus-enforced gradual vesting; keep amount, share, schedule and recipient key commitments unset until separately approved.
 - Prove all value paths, including mint/burn/fee/reward paths, are explicit and bounded.
 - Model security budget, concentration, low-reward periods and long-term incentives.
 
