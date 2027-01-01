@@ -61,6 +61,7 @@ pub struct IronwoodVerifier {
     verifying_key: VerifyingKey,
 }
 
+#[allow(clippy::new_without_default)]
 impl IronwoodVerifier {
     /// Build the canonical post-NU6.3 verifier key.
     ///

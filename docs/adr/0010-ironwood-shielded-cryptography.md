@@ -49,6 +49,10 @@ The upstream formalization and security reviews are useful evidence about the up
 
 Pin exact crate versions and verifying-key/circuit versions. Circuit changes require a protocol-version transition, canonical proof-size tests, old-proof rejection tests, and reproducible verifier-key fingerprints. No mainnet or real-funds activation is authorized by this ADR.
 
+## Initial implementation status
+
+The Rust workspace now contains a `horen-shielded` adapter pinned to orchard 0.17.0. It selects Ironwood V3, V3 note plaintexts, and the Post-NU6.3 verifying-key version; it validates authorized bundles with the upstream key-bound BatchValidator. A HOREN-specific BLAKE3 authorization digest binds canonical transaction effects to NetworkId, genesis descriptor commitment, and expiry height. This adapter is not yet wired into the existing custom transaction envelope or block-validation pipeline, and it does not yet provide wallet-side bundle construction or proving-key management.
+
 ## Consequences
 
 - HOREN avoids inventing a shielded note system from scratch and can reuse a mature Rust implementation.
