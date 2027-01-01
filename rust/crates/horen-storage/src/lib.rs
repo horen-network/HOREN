@@ -423,6 +423,13 @@ impl ChainStore {
         let txn = self.db.begin_read().map_err(fail)?;
         let blocks = txn.open_table(BLOCKS).map_err(fail)?;
         let deltas = txn.open_table(DELTAS).map_err(fail)?;
+        let meta = txn.open_table(META).map_err(fail)?;
+        let configured_genesis = meta.get(META_GENESIS).map_err(fail)?
+            .ok_or_else(|| StorageError("configured genesis metadata is missing".into()))?;
+        let configured_genesis = Hash32::new(
+            configured_genesis.value().try_into()
+                .map_err(|_| StorageError("corrupt configured genesis hash".into()))?,
+        );
 
         let raw = blocks.get(block_hash.as_bytes().as_slice()).map_err(fail)?
             .ok_or_else(|| StorageError("state snapshot block is unknown".into()))?;
@@ -445,8 +452,10 @@ impl ChainStore {
                     cursor = parent;
                 }
                 None => {
-                    if cursor.height != 0 {
-                        return Err(StorageError("state reconstruction root is not genesis".into()));
+                    if cursor.height != 0 || cursor.hash != configured_genesis {
+                        return Err(StorageError(
+                            "state reconstruction root does not match configured genesis".into(),
+                        ));
                     }
                     break;
                 }
@@ -529,6 +538,25 @@ mod tests {
     }
     fn change(key: &[u8], value: Option<&[u8]>) -> StateChange {
         StateChange { key: key.to_vec(), value: value.map(ToOwned::to_owned) }
+    }
+
+    #[test]
+    fn state_reconstruction_rejects_a_root_that_differs_from_genesis_metadata() {
+        let dir = tempdir().unwrap();
+        let store = ChainStore::open(dir.path().join("chain.redb")).unwrap();
+        let genesis = block(31, None, 0, 1);
+        let child = block(32, Some(genesis.hash), 1, 2);
+        store.insert_block(&genesis, &[change(b"root", Some(b"valid"))]).unwrap();
+        store.insert_block(&child, &[change(b"child", Some(b"valid"))]).unwrap();
+
+        let txn = store.db.begin_write().unwrap();
+        {
+            let mut meta = txn.open_table(META).unwrap();
+            meta.insert(META_GENESIS, Hash32::new([99; 32]).as_bytes().as_slice()).unwrap();
+        }
+        txn.commit().unwrap();
+
+        assert!(store.state_entries_at(child.hash).is_err());
     }
 
     #[test]
