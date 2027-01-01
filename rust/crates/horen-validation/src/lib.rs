@@ -250,7 +250,6 @@ pub enum BlockValidationError {
     CoinbaseState(ApplyError),
     Monetary(MonetaryError),
     GenesisDescriptor(GenesisDescriptorError),
-    GenesisParametersMismatch,
     Issuance(IssuanceError),
 }
 
@@ -980,44 +979,34 @@ mod tests {
     }
 
     #[test]
-    fn genesis_bound_validation_rejects_uncommitted_monetary_parameters() {
-        let genesis = genesis_descriptor(0);
-        let mismatched = MonetaryParameters {
-            maximum_supply: Amount::from_units(2_000),
-            ..genesis.monetary()
-        };
-        let body = BlockBody::new(Vec::new()).unwrap();
-        let result = validate_block_with_monetary(
-            &header(&body, &ChainState::default()),
-            &body,
-            context(),
-            720,
-            &ChainState::default(),
-            mismatched,
-            &FixedPow,
-            &AlwaysAccept,
-            &RejectCoinbase,
+    fn genesis_bound_validation_rejects_an_invalid_network_descriptor() {
+        let invalid_genesis = GenesisDescriptor::new(
+            NetworkId::new([0; 16]),
+            1_800_000_000,
+            PowTarget::new([0xff; 32]),
+            [7; 32],
+            monetary_parameters(),
+            None,
+            None,
         );
-        assert!(result.is_err());
-
-        // The genesis-bound API has no independent monetary-parameter input:
-        // its only source is the descriptor committed by the network profile.
+        let body = BlockBody::new(Vec::new()).unwrap();
         let result = validate_block_with_genesis(
             &header(&body, &ChainState::default()),
             &body,
             context(),
             720,
             &ChainState::default(),
-            &genesis,
+            &invalid_genesis,
             &FixedPow,
             &AlwaysAccept,
             &RejectCoinbase,
         );
-        assert!(matches!(
+        assert_eq!(
             result,
-            Err(BlockValidationError::MissingCoinbase)
-                | Err(BlockValidationError::TransactionRootMismatch)
-        ));
+            Err(BlockValidationError::GenesisDescriptor(
+                GenesisDescriptorError::ZeroNetworkId
+            ))
+        );
     }
 
     #[test]
