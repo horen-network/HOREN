@@ -77,7 +77,7 @@ impl MonetaryParameters {
             .checked_sub(mining_issued_before_block)
             .ok_or(MonetaryError::MiningIssuanceExceedsBudget)?;
         let scheduled = self.scheduled_subsidy(height)?;
-        Ok(if scheduled < remaining { scheduled } else { remaining })
+        Ok(std::cmp::min(scheduled, remaining))
     }
 }
 
@@ -171,10 +171,26 @@ mod tests {
     #[test]
     fn halving_schedule_is_height_based_and_integer_only() {
         let policy = parameters();
-        assert_eq!(policy.scheduled_subsidy(BlockHeight::new(1)), Ok(Amount::from_units(100)));
-        assert_eq!(policy.scheduled_subsidy(BlockHeight::new(2)), Ok(Amount::from_units(100)));
-        assert_eq!(policy.scheduled_subsidy(BlockHeight::new(3)), Ok(Amount::from_units(50)));
-        assert_eq!(policy.scheduled_subsidy(BlockHeight::new(5)), Ok(Amount::from_units(25)));
+        assert_eq!(
+            policy.scheduled_subsidy(BlockHeight::new(1)),
+            Ok(Amount::from_units(100))
+        );
+        assert_eq!(
+            policy.scheduled_subsidy(BlockHeight::new(2)),
+            Ok(Amount::from_units(100))
+        );
+        assert_eq!(
+            policy.scheduled_subsidy(BlockHeight::new(3)),
+            Ok(Amount::from_units(50))
+        );
+        assert_eq!(
+            policy.scheduled_subsidy(BlockHeight::new(5)),
+            Ok(Amount::from_units(25))
+        );
+        assert_eq!(
+            policy.scheduled_subsidy(BlockHeight::new(257)),
+            Ok(Amount::from_units(0))
+        );
     }
 
     #[test]
@@ -214,7 +230,10 @@ mod tests {
 
         policy = parameters();
         policy.genesis_founder_allocation = Amount::from_units(1_001);
-        assert_eq!(policy.validate(), Err(MonetaryError::FounderAllocationExceedsSupply));
+        assert_eq!(
+            policy.validate(),
+            Err(MonetaryError::FounderAllocationExceedsSupply)
+        );
     }
 
     #[test]
