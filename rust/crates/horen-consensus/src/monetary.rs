@@ -251,6 +251,13 @@ mod tests {
                 BlockHeight::new(1),
                 Amount::from_units(950)
             ),
+            Ok(Amount::from_units(50))
+        );
+        assert_eq!(
+            policy.block_subsidy_from_total_issued(
+                BlockHeight::new(1),
+                Amount::from_units(1_000)
+            ),
             Ok(Amount::from_units(0))
         );
     }
