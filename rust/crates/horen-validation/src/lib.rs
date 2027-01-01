@@ -13,7 +13,8 @@ use horen_consensus::{
     WorkError,
 };
 use horen_consensus::{
-    maximum_coinbase_claim, MonetaryError, MonetaryParameters,
+    maximum_coinbase_claim, GenesisDescriptor, GenesisDescriptorError, MonetaryError,
+    MonetaryParameters,
 };
 use horen_primitives::Hash32;
 use horen_protocol::{
@@ -391,6 +392,39 @@ pub fn validate_block<P: ProofOfWork, V: ProofVerifier>(
         state_changes,
         validated_header: header.encode(),
     })
+}
+
+/// Errors while deriving the deterministic initial monetary state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GenesisStateError {
+    Descriptor(GenesisDescriptorError),
+    Issuance(IssuanceError),
+    MissingFounderCommitment,
+    FounderCommitment(ApplyError),
+}
+
+/// Construct the initial branch state from a validated canonical genesis
+/// descriptor. A non-zero founder allocation is created exactly once and
+/// represented by its shielded output commitment; no private key is involved.
+pub fn initialize_genesis_state(
+    descriptor: &GenesisDescriptor,
+) -> Result<ChainState, GenesisStateError> {
+    descriptor.validate().map_err(GenesisStateError::Descriptor)?;
+    let monetary = descriptor.monetary();
+    let mut state = ChainState::default();
+
+    if monetary.genesis_founder_allocation.units() > 0 {
+        state.apply_issuance(
+            monetary.genesis_founder_allocation,
+            monetary.maximum_supply,
+        ).map_err(GenesisStateError::Issuance)?;
+        let commitment = descriptor.founder_recipient_commitment()
+            .ok_or(GenesisStateError::MissingFounderCommitment)?;
+        state.apply_coinbase_outputs(&[commitment])
+            .map_err(GenesisStateError::FounderCommitment)?;
+    }
+
+    Ok(state)
 }
 
 /// Validate a block using the branch-local monetary ledger and a shielded
@@ -787,6 +821,54 @@ mod tests {
         let b = BlockBody::new(vec![tx(3, 4), tx(1, 2)]).unwrap();
         assert_eq!(a.transaction_root(), a.transaction_root());
         assert_ne!(a.transaction_root(), b.transaction_root());
+    }
+
+    fn genesis_descriptor(founder_allocation: u128) -> GenesisDescriptor {
+        GenesisDescriptor::new(
+            NetworkId::new([4; 16]),
+            1_800_000_000,
+            PowTarget::new([0xff; 32]),
+            [7; 32],
+            MonetaryParameters {
+                maximum_supply: Amount::from_units(1_000),
+                genesis_founder_allocation: Amount::from_units(founder_allocation),
+                initial_block_subsidy: Amount::from_units(100),
+                halving_interval: 10,
+            },
+            if founder_allocation == 0 {
+                None
+            } else {
+                Some(Hash32::new([8; 32]))
+            },
+            if founder_allocation == 0 {
+                None
+            } else {
+                Some(horen_consensus::FounderVestingSchedule {
+                    vesting_start: BlockHeight::new(1),
+                    cliff_height: BlockHeight::new(10),
+                    duration_blocks: 100,
+                })
+            },
+        )
+    }
+
+    #[test]
+    fn genesis_state_creates_founder_allocation_once_and_binds_shielded_output() {
+        let descriptor = genesis_descriptor(250);
+        let state = initialize_genesis_state(&descriptor).unwrap();
+        assert_eq!(state.total_issued(), Amount::from_units(250));
+        assert!(state.contains_output_commitment(&Hash32::new([8; 32])));
+        assert_eq!(
+            initialize_genesis_state(&descriptor),
+            Ok(state)
+        );
+    }
+
+    #[test]
+    fn zero_founder_regtest_genesis_starts_with_zero_issuance() {
+        let state = initialize_genesis_state(&genesis_descriptor(0)).unwrap();
+        assert_eq!(state.total_issued(), Amount::from_units(0));
+        assert!(state.storage_entries().iter().all(|(key, _)| key.first() != Some(&0x02)));
     }
 
     #[test]

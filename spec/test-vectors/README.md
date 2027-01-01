@@ -7,8 +7,10 @@ reference implementations. Its network ID and field values are test data,
 not launch parameters or normative chain constants.
 
 A small **experimental shielded coinbase encoding fixture** is provided at
-`coinbase-v1.json`. It is a byte-level codec fixture only; it does not define
-network parameters, a proof system, a subsidy, or a valid block reward.
+`coinbase-v1.json`. A canonical parameterized genesis descriptor fixture is
+provided at `genesis-descriptor-v1.json`. Both are byte-level codec fixtures
+only; they do not define approved network parameters, a proof system, a
+subsidy, or a valid block reward.
 
 No complete HOREN consensus vectors are published yet. The block hash,
 RandomX seed schedule, difficulty algorithm, chain work, fork choice,

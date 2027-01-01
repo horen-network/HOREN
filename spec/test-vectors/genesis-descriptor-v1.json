@@ -1,0 +1,30 @@
+{
+  "vector_version": "0.1.0",
+  "status": "experimental_codec_fixture_not_consensus",
+  "description": "Canonical HOREN genesis descriptor encoding with illustrative test-only values. It commits to network, PoW bootstrap, monetary parameters, and a shielded founder allocation policy.",
+  "input": {
+    "version": 1,
+    "network_id_hex": "01010101010101010101010101010101",
+    "timestamp": 1800000000,
+    "initial_target_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "randomx_bootstrap_key_hex": "0202020202020202020202020202020202020202020202020202020202020202",
+    "maximum_supply_atomic": "1000000",
+    "founder_allocation_atomic": "100000",
+    "initial_block_subsidy_atomic": "10000",
+    "halving_interval": 100000,
+    "founder_recipient_commitment_hex": "0303030303030303030303030303030303030303030303030303030303030303",
+    "founder_vesting": {
+      "vesting_start": 1,
+      "cliff_height": 100,
+      "duration_blocks": 1000000
+    }
+  },
+  "encoded_hex": "01000101010101010101010101010101010100d2496b00000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff020202020202020202020202020202020202020202020202020202020202020240420f00000000000000000000000000a086010000000000000000000000000010270000000000000000000000000000a086010000000000010303030303030303030303030303030303030303030303030303030303030303010100000000000000640000000000000040420f0000000000",
+  "encoded_length": 204,
+  "expected_decode": "success",
+  "notes": [
+    "All numeric values are illustrative test data, not approved HOREN monetary or network constants.",
+    "The descriptor commitment is not the final genesis block ID.",
+    "No private founder key or recovery material is included."
+  ]
+}
