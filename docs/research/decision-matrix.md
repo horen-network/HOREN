@@ -1,6 +1,6 @@
 # Research comparison matrix
 
-This is a decision framework, not a ranking. No consensus, privacy primitive, randomness source, or recovery construction is selected. Do not assign numeric scores until evaluation weights and threat assumptions are agreed.
+This is a decision framework, not a ranking. RandomX PoW is selected only as a prototype consensus direction; it is not a complete or mainnet-approved consensus protocol. No privacy proof system, randomness source, or recovery construction is approved. Do not assign numeric scores until evaluation weights and threat assumptions are agreed.
 
 ## Candidate families and fit
 

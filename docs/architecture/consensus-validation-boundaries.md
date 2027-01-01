@@ -1,6 +1,6 @@
 # Consensus validation and policy boundaries
 
-Status: design constraints; not a selected consensus or transaction protocol.
+Status: design constraints. RandomX PoW is the current prototype direction; full consensus rules and cryptographic transaction validity are not yet specified.
 
 ## Why the boundary matters
 
