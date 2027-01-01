@@ -46,8 +46,8 @@ class ProjectClaimsTests(unittest.TestCase):
         self.assertTrue((ROOT / "rust/crates/horen-protocol/src/lib.rs").is_file())
         self.assertTrue((ROOT / "rust/crates/horen-consensus/src/lib.rs").is_file())
         self.assertTrue((ROOT / "rust/crates/horen-policy/src/lib.rs").is_file())
-        self.assertIn('"crates/horen-policy"', workspace)
         workspace = (ROOT / "rust/Cargo.toml").read_text(encoding="utf-8")
+        self.assertIn('"crates/horen-policy"', workspace)
         self.assertIn('"crates/horen-consensus"', workspace)
         header_spec = ROOT / "docs/architecture/consensus-header-v0.1.md"
         self.assertTrue(header_spec.is_file())
