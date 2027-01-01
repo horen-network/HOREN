@@ -1,79 +1,75 @@
-Bitcoin Core integration/staging tree
-=====================================
+# HOREN
 
-https://bitcoincore.org
+**An independent Layer 1 protocol focused on privacy, resilient ownership, and transparent rules.**
 
-For an immediately usable, binary version of the Bitcoin Core software, see
-https://bitcoincore.org/en/download/.
+HOREN is an experimental cryptocurrency and peer-to-peer network project. Its goal is to develop an independent protocol—not a token deployed on another network and not a rebranded existing coin.
 
-What is Bitcoin Core?
----------------------
+> **Current status:** protocol design and engineering foundations. There is no production network, public testnet, audited wallet, or asset for real-world use. Do not send funds or treat proposed features as implemented.
 
-Bitcoin Core connects to the Bitcoin peer-to-peer network to download and fully
-validate blocks and transactions. It also includes a wallet and graphical user
-interface, which can be optionally built.
+## Core design goals
 
-Further information about Bitcoin Core is available in the [doc folder](/doc).
+### Privacy by Default
 
-License
--------
+Privacy is intended to be the normal transaction path, not an optional wallet setting. The design must consider sender and recipient privacy, amount confidentiality, transaction-graph leakage, wallet scanning, and network metadata. The cryptographic construction is not yet selected and must receive independent review.
 
-Bitcoin Core is released under the terms of the MIT license. See [COPYING](COPYING) for more
-information or see https://opensource.org/license/MIT.
+### Self-Defending Money
 
-Development Process
--------------------
+Funds should be protected by owner-defined spending limits, additional authorization for sensitive transfers, safeguards for unusual activity, compromised-key containment, and recovery without a central administrator. These protections must not depend only on wallet interface checks that an attacker with a stolen key can bypass.
 
-The `master` branch is regularly built (see `doc/build-*.md` for instructions) and tested, but it is not guaranteed to be
-completely stable. [Tags](https://github.com/bitcoin/bitcoin/tags) are created
-regularly from release branches to indicate new official, stable release versions of Bitcoin Core.
+### Particle Redistribution Protocol (PRP)
 
-The https://github.com/bitcoin-core/gui repository is used exclusively for the
-development of the GUI. Its master branch is identical in all monotree
-repositories. Release branches and tags do not exist, so please do not fork
-that repository unless it is for development reasons.
+PRP is a proposed, voluntary redistribution mechanism for participating holders. It is not active. Eligibility, opt-in and exit, privacy, Sybil resistance, randomness, economic limits, and payout rules must be specified and independently reviewed before any implementation or activation.
 
-The contribution workflow is described in [CONTRIBUTING.md](CONTRIBUTING.md)
-and useful hints for developers can be found in [doc/developer-notes.md](doc/developer-notes.md).
+## What is—and is not—decided
 
-Testing
--------
+The project has established its design goals and engineering constraints. The following protocol decisions remain open:
 
-Testing and code review is the bottleneck for development; we get more pull
-requests than we can review and test on short notice. Please be patient and help out by testing
-other people's pull requests, and remember this is a security-critical project where any mistake might cost people
-lots of money.
+- Consensus and finality.
+- Transaction and state model.
+- Genesis, issuance, supply, and fee policy.
+- Privacy construction and cryptographic parameters.
+- Key authorization and decentralized recovery.
+- Peer-to-peer protocol and network parameters.
+- PRP economics and randomness.
 
-### Automated Testing
+Open decisions are intentionally not filled with inherited defaults. A feature is not considered implemented merely because it appears in a design document.
 
-Developers are strongly encouraged to write [unit tests](src/test/README.md) for new code, and to
-submit new unit tests for old code. Unit tests can be compiled and run
-(assuming they weren't disabled during the generation of the build system) with: `ctest`. Further details on running
-and extending unit tests can be found in [/src/test/README.md](/src/test/README.md).
+## Repository guide
 
-There are also [regression and integration tests](/test), written
-in Python.
-These tests can be run (if the [test dependencies](/test) are installed) with: `build/test/functional/test_runner.py`
-(assuming `build` is your build directory).
+| Path | Purpose |
+|---|---|
+| `spec/` | Machine-readable draft manifest, schema, and future test-vector requirements |
+| `docs/architecture/` | Protocol architecture, subsystem boundaries, and design constraints |
+| `docs/security/adversarial-test-catalog.md` | Adversarial test families and release blockers |
+| `docs/development/workstream-plan-v1.md` | Engineering workstreams, dependencies, and acceptance gates |
+| `docs/research/evidence-register.md` | Research evidence and source-reuse requirements |
+| `docs/security/` | Threat models, recovery analysis, and security review requirements |
+| `docs/adr/` | Architecture Decision Records and unresolved decisions |
+| `docs/development/` | Implementation stages, release gates, and repository governance |
+| `src/`, `test/`, `depends/` | Current node-engine source, test, and build foundation; provenance and licensing are documented separately |
+| `tools/horen_spec/`, `tests/horen_spec/` | Manifest validator and regression tests |
 
-The CI (Continuous Integration) systems make sure that every pull request is tested on Windows, Linux, and macOS.
-The CI must pass on all commits before merge to avoid unrelated CI failures on new pull requests.
+## Validate the current specification
 
-### Manual Quality Assurance (QA) Testing
+Requirements: Python 3.10 or newer. The specification checks use only the Python standard library.
 
-Changes should be tested by somebody other than the developer who wrote the
-code. This is especially important for large or high-risk changes. It is useful
-to add a test plan to the pull request description if testing the changes is
-not straightforward.
+```bash
+python3 -m unittest discover -s tests/horen_spec -v
+python3 tools/horen_spec/validate.py spec/protocol.json
+```
 
-Translations
-------------
+A passing result verifies only the manifest's structural and safety invariants. It does not establish consensus correctness, cryptographic security, node readiness, or launch readiness.
 
-Changes to translations as well as new translations can be submitted to
-[Bitcoin Core's Transifex page](https://explore.transifex.com/bitcoin/bitcoin/).
+## How decisions and contributions work
 
-Translations are periodically pulled from Transifex and merged into the git repository. See the
-[translation process](doc/translation_process.md) for details on how this works.
+Ideas, issues, and code proposals are welcome. The intended workflow is pull-request-only, with merge decisions reserved to project maintainers. **GitHub branch protection is not currently active**; repository administrators must enable the `HOREN-main-protection` ruleset. Until it is active, GitHub does not technically enforce the intended restriction. Opening a pull request does not imply approval.
 
-**Important**: We do not accept translation changes as GitHub pull requests because the next
-pull from Transifex would automatically overwrite them again.
+Before implementation, proposals should explain the problem, alternatives, security and privacy implications, tests, and any unresolved assumptions. See [Contributing](CONTRIBUTING.md), [repository governance](docs/development/repository-governance.md), the [stage-gated implementation plan](docs/development/implementation-plan.md), and the [engineering workstreams](docs/development/workstream-plan-v1.md).
+
+## Security and responsible disclosure
+
+Do not publish exploitable vulnerabilities, private keys, recovery secrets, or sensitive user data in public issues or pull requests. Follow [SECURITY.md](SECURITY.md) for reporting guidance.
+
+## Licensing and source provenance
+
+This repository contains third-party source components. Their original copyright and license notices must remain intact. See [COPYING](COPYING) and [UPSTREAM.md](UPSTREAM.md) for the source provenance and licensing record.
