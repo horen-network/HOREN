@@ -44,6 +44,12 @@ class ProjectClaimsTests(unittest.TestCase):
         self.assertTrue((ROOT / "docs/research/bitcoin-core-license-inventory.md").is_file())
         self.assertTrue((ROOT / "docs/specification/protocol-envelope-v0.1.md").is_file())
         self.assertTrue((ROOT / "rust/crates/horen-protocol/src/lib.rs").is_file())
+        self.assertTrue((ROOT / "rust/crates/horen-consensus/src/lib.rs").is_file())
+        workspace = (ROOT / "rust/Cargo.toml").read_text(encoding="utf-8")
+        self.assertIn('"crates/horen-consensus"', workspace)
+        header_spec = ROOT / "docs/architecture/consensus-header-v0.1.md"
+        self.assertTrue(header_spec.is_file())
+        self.assertIn("not a complete consensus specification", header_spec.read_text(encoding="utf-8").lower())
         self.assertTrue((ROOT / "legacy/README.md").is_file())
         self.assertIn("not a current executable architecture", architecture.read_text(encoding="utf-8"))
         self.assertIn("release blockers", adversarial.read_text(encoding="utf-8").lower())

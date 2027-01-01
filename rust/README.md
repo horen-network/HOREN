@@ -4,9 +4,10 @@ This workspace is the clean implementation boundary for the independent HOREN pr
 
 The workspace currently contains:
 - `horen-primitives`: protocol-neutral bounded value types;
-- `horen-protocol`: an experimental shielded transaction envelope, canonical encoding/decoding, and in-memory replay/nullifier checks.
+- `horen-protocol`: an experimental shielded transaction envelope, canonical encoding/decoding, and in-memory replay/nullifier checks;
+- `horen-consensus`: an experimental 170-byte block-header codec and contextual validation boundary (no production PoW or difficulty engine).
 
-It does **not** yet contain a production proof verifier, cryptographic circuits, consensus, block format, genesis, network parameters, wallet keys, persistent state, P2P transport, or a complete node.
+It does **not** yet contain a production proof verifier, cryptographic circuits, a complete consensus engine, genesis, network parameters, wallet keys, persistent state, P2P transport, or a complete node.
 
 Do not use the legacy C++ daemon as a HOREN node. No Bitcoin consensus, chain identity, transaction serialization, or address format is normative for HOREN.
 

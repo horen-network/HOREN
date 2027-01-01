@@ -39,4 +39,4 @@ Privacy proofs must prove the same value-conservation and authorization rules th
 6. Mempool policy differences do not change block validity.
 7. Wallet-only restrictions are shown to be bypassable under signing-key compromise.
 
-No implementation should begin until the relevant transaction and state-transition rules are normative and test vectors are frozen.
+No production consensus implementation should begin until the relevant transaction and state-transition rules are normative and test vectors are frozen. Experimental codecs may be used to expose interface gaps, but they must not be wired into a node or treated as consensus-complete.
