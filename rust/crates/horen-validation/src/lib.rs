@@ -822,9 +822,11 @@ mod tests {
     #[test]
     fn transaction_merkle_root_is_order_sensitive_and_deterministic() {
         let a = BlockBody::new(vec![tx(1, 2), tx(3, 4)]).unwrap();
-        let b = BlockBody::new(vec![tx(3, 4), tx(1, 2)]).unwrap();
-        assert_eq!(a.transaction_root(), a.transaction_root());
-        assert_ne!(a.transaction_root(), b.transaction_root());
+        let same = BlockBody::decode(&a.encode().unwrap()).unwrap();
+        let reversed = BlockBody::new(vec![tx(3, 4), tx(1, 2)]).unwrap();
+
+        assert_eq!(a.transaction_root(), same.transaction_root());
+        assert_ne!(a.transaction_root(), reversed.transaction_root());
     }
 
     fn genesis_descriptor(founder_allocation: u128) -> GenesisDescriptor {
