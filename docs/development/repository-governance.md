@@ -32,7 +32,7 @@ If independent reviewers are appointed later, require at least one approval and 
 
 ## Current enforcement status
 
-As of 2027-01-01, GitHub reports the `HOREN-main-protection` ruleset (ID `31026225`) as **disabled** and `main` as unprotected. Direct commits are therefore technically possible. This is not the recommended long-term control state for a public project.
+The `HOREN-main-protection` ruleset is disabled as of 2027-01-01 (ID `31026225`), and GitHub reports `main` as unprotected. Direct commits are therefore technically possible. This is not the recommended long-term control state for a public project.
 
 Do not describe `main` as protected while this setting remains disabled. Before inviting outside contributors or preparing a release, restore branch deletion and force-push protections, require reviewed changes, and configure named status checks after confirming successful CI runs. Do not bypass a failed or pending check.
 
