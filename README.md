@@ -62,7 +62,7 @@ A passing result verifies only the manifest's structural and safety invariants. 
 
 ## How decisions and contributions work
 
-Ideas, issues, and code proposals are welcome. The intended workflow is pull-request-only, with merge decisions reserved to project maintainers. **GitHub branch protection is not currently active**; repository administrators must enable the `HOREN-main-protection` ruleset. Until it is active, GitHub does not technically enforce the intended restriction. Opening a pull request does not imply approval.
+Ideas, issues, and code proposals are welcome. The intended workflow is pull-request-only, with merge decisions reserved to project maintainers. **GitHub branch protection is active** through the `HOREN-main-protection` ruleset on `main`. The ruleset requires pull requests, prevents branch deletion and force-pushes, and requires linear history. See [repository governance](docs/development/repository-governance.md). Opening a pull request does not imply approval.
 
 Before implementation, proposals should explain the problem, alternatives, security and privacy implications, tests, and any unresolved assumptions. See [Contributing](CONTRIBUTING.md), [repository governance](docs/development/repository-governance.md), the [stage-gated implementation plan](docs/development/implementation-plan.md), and the [engineering workstreams](docs/development/workstream-plan-v1.md).
 
