@@ -42,6 +42,9 @@ impl NetworkConfig {
         max_payload_bytes: usize,
     ) -> Result<Self, ConfigError> {
         if magic == [0; 4] { return Err(ConfigError::ZeroMagic); }
+        if network_id.as_bytes().iter().all(|byte| *byte == 0) {
+            return Err(ConfigError::ZeroNetworkId);
+        }
         if genesis_hash.as_bytes() == &[0; 32] { return Err(ConfigError::ZeroGenesisHash); }
         if protocol_version == 0 { return Err(ConfigError::ZeroProtocolVersion); }
         if max_payload_bytes < VERSION_PAYLOAD_LEN || max_payload_bytes > MAX_FRAME_PAYLOAD_BYTES {
@@ -60,6 +63,7 @@ impl NetworkConfig {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigError {
     ZeroMagic,
+    ZeroNetworkId,
     ZeroGenesisHash,
     ZeroProtocolVersion,
     InvalidPayloadLimit,
@@ -309,6 +313,20 @@ mod tests {
 
     fn config() -> NetworkConfig {
         NetworkConfig::new(*b"HRN1", NetworkId::new([7; 16]), Hash32::new([9; 32]), 1, MAX_FRAME_PAYLOAD_BYTES).unwrap()
+    }
+
+    #[test]
+    fn network_config_rejects_zero_network_identity() {
+        assert_eq!(
+            NetworkConfig::new(
+                *b"HRN1",
+                NetworkId::new([0; 16]),
+                Hash32::new([9; 32]),
+                1,
+                MAX_FRAME_PAYLOAD_BYTES,
+            ),
+            Err(ConfigError::ZeroNetworkId)
+        );
     }
 
     #[test]

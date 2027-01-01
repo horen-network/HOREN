@@ -262,6 +262,7 @@ pub enum HeaderError {
     TimestampNotAfterMedian,
     TimestampTooFarInFuture,
     InvalidProofOfWork,
+    InvalidProofOfWorkDigestLength,
     ProofOfWorkFailure,
 }
 
@@ -312,9 +313,13 @@ pub fn validate_header_hash<P: ProofOfWork>(
     }
 
     let encoded = header.encode();
-    let digest = pow
-        .digest(&encoded)
-        .map_err(|_| HeaderError::ProofOfWorkFailure)?;
+    let digest = match pow.digest(&encoded) {
+        Ok(digest) => digest,
+        Err(PowError::EngineFailure) => return Err(HeaderError::ProofOfWorkFailure),
+        Err(PowError::InvalidDigestLength) => {
+            return Err(HeaderError::InvalidProofOfWorkDigestLength);
+        }
+    };
     if !header.target.accepts(&digest) {
         return Err(HeaderError::InvalidProofOfWork);
     }
@@ -329,6 +334,14 @@ mod tests {
     struct FixedDigest(Hash32);
 
     struct FailingPow;
+
+    struct InvalidDigestPow;
+
+    impl ProofOfWork for InvalidDigestPow {
+        fn digest(&self, _: &[u8]) -> Result<Hash32, PowError> {
+            Err(PowError::InvalidDigestLength)
+        }
+    }
 
     impl ProofOfWork for FailingPow {
         fn digest(&self, _: &[u8]) -> Result<Hash32, PowError> {
@@ -430,6 +443,15 @@ mod tests {
         assert_eq!(
             validate_header(&header, context, 720, &FailingPow),
             Err(HeaderError::ProofOfWorkFailure)
+        );
+    }
+
+    #[test]
+    fn malformed_pow_digest_length_has_a_distinct_consensus_error() {
+        let (header, context) = fixture();
+        assert_eq!(
+            validate_header(&header, context, 720, &InvalidDigestPow),
+            Err(HeaderError::InvalidProofOfWorkDigestLength)
         );
     }
 

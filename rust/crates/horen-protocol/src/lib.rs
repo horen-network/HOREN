@@ -426,7 +426,6 @@ pub trait ProofVerifier {
 pub struct ChainState {
     spent_nullifiers: HashSet<Hash32>,
     output_commitments: HashSet<Hash32>,
-    accumulated_fees: Amount,
     /// Cumulative newly issued units on this exact candidate branch.
     /// Fees are excluded because they are transfers, not new issuance.
     total_issued: Amount,
@@ -450,7 +449,6 @@ impl ChainState {
         let mut state = Self::default();
         let mut seen_nullifiers = HashSet::new();
         let mut seen_outputs = HashSet::new();
-        let mut fees_seen = false;
         let mut issuance_seen = false;
 
         for (key, value) in entries {
@@ -473,15 +471,6 @@ impl ChainState {
                         return Err(StateDecodeError::DuplicateEntry);
                     }
                 }
-                [0x03] => {
-                    if fees_seen || value.len() != 16 {
-                        return Err(StateDecodeError::InvalidValue);
-                    }
-                    let bytes: [u8; 16] = value.as_slice().try_into()
-                        .map_err(|_| StateDecodeError::InvalidValue)?;
-                    state.accumulated_fees = Amount::from_units(u128::from_le_bytes(bytes));
-                    fees_seen = true;
-                }
                 [0x04] => {
                     if issuance_seen || value.len() != 16 {
                         return Err(StateDecodeError::InvalidValue);
@@ -495,17 +484,9 @@ impl ChainState {
             }
         }
 
-        if !fees_seen && (!seen_nullifiers.is_empty() || !seen_outputs.is_empty()) {
-            return Err(StateDecodeError::InvalidValue);
-        }
-
         state.spent_nullifiers = seen_nullifiers;
         state.output_commitments = seen_outputs;
         Ok(state)
-    }
-
-    pub const fn accumulated_fees(&self) -> Amount {
-        self.accumulated_fees
     }
 
     /// Total coins created on this branch, including the one-time genesis
@@ -535,7 +516,7 @@ impl ChainState {
     /// Deterministic commitment to the prototype shielded state.
     ///
     /// This commits the currently modeled nullifier and output-commitment
-    /// sets plus accumulated fees. It is NOT a replacement for the future
+    /// sets and branch-local cumulative issuance. It is NOT a replacement for the future
     /// authenticated note-tree/state commitment or a privacy proof.
     pub fn state_commitment(&self) -> Hash32 {
         let mut nullifiers: Vec<[u8; 32]> = self
@@ -552,7 +533,7 @@ impl ChainState {
         outputs.sort_unstable();
 
         let mut hasher = blake3::Hasher::new();
-        hasher.update(b"HOREN_STATE_COMMITMENT_V2");
+        hasher.update(b"HOREN_STATE_COMMITMENT_V3");
         hasher.update(&(nullifiers.len() as u64).to_le_bytes());
         for item in nullifiers {
             hasher.update(&item);
@@ -561,14 +542,14 @@ impl ChainState {
         for item in outputs {
             hasher.update(&item);
         }
-        hasher.update(&self.accumulated_fees.units().to_le_bytes());
         hasher.update(&self.total_issued.units().to_le_bytes());
         Hash32::new(*hasher.finalize().as_bytes())
     }
 
     /// Export the modeled state using reserved, deterministic storage keys.
     /// Prefixes: 0x01 = spent nullifier, 0x02 = output commitment,
-    /// 0x03 = accumulated fee total, 0x04 = branch cumulative issuance.
+    /// 0x04 = branch cumulative issuance. Transaction fees are block-local
+    /// accounting and are never accumulated in consensus state.
     /// This is an internal prototype schema.
     pub fn storage_entries(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
         let mut entries = Vec::with_capacity(
@@ -586,7 +567,6 @@ impl ChainState {
             key.extend_from_slice(item.as_bytes());
             entries.push((key, vec![1]));
         }
-        entries.push((vec![0x03], self.accumulated_fees.units().to_le_bytes().to_vec()));
         entries.push((vec![0x04], self.total_issued.units().to_le_bytes().to_vec()));
         entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         entries
@@ -654,11 +634,6 @@ impl ChainState {
             return Err(ApplyError::DuplicateOutput);
         }
 
-        let new_fees = self
-            .accumulated_fees
-            .checked_add(transaction.fee)
-            .ok_or(ApplyError::FeeOverflow)?;
-
         if !verifier.verify(transaction) {
             return Err(ApplyError::InvalidProof);
         }
@@ -667,7 +642,6 @@ impl ChainState {
             .extend(transaction.nullifiers.iter().copied());
         self.output_commitments
             .extend(transaction.output_commitments.iter().copied());
-        self.accumulated_fees = new_fees;
 
         Ok(())
     }
@@ -883,10 +857,8 @@ mod tests {
     }
 
     #[test]
-    fn legacy_empty_state_without_issuance_metadata_defaults_to_zero() {
-        let restored = ChainState::from_storage_entries(vec![
-            (vec![0x03], 0u128.to_le_bytes().to_vec()),
-        ]).unwrap();
+    fn empty_state_without_issuance_metadata_defaults_to_zero() {
+        let restored = ChainState::from_storage_entries(Vec::<(Vec<u8>, Vec<u8>)>::new()).unwrap();
         assert_eq!(restored.total_issued(), Amount::from_units(0));
     }
 
@@ -901,7 +873,6 @@ mod tests {
             .unwrap();
 
         assert!(state.contains_nullifier(&Hash32::new([1; 32])));
-        assert_eq!(state.accumulated_fees(), Amount::from_units(3));
 
         let replay = test_transaction(network, 1, 3);
         assert_eq!(
@@ -950,23 +921,23 @@ mod tests {
     }
 
     #[test]
-    fn fee_overflow_does_not_mutate_state() {
+    fn transaction_application_does_not_accumulate_lifetime_fees() {
         let network = NetworkId::new([8; 16]);
-        let mut state = ChainState {
-            accumulated_fees: Amount::from_units(u128::MAX),
-            ..ChainState::default()
-        };
+        let mut state = ChainState::default();
+        let first = ShieldedTransaction::new(
+            network, BlockHeight::new(100), Amount::from_units(u128::MAX),
+            vec![Hash32::new([1; 32])], vec![Hash32::new([2; 32])], vec![1],
+        ).unwrap();
+        let second = ShieldedTransaction::new(
+            network, BlockHeight::new(100), Amount::from_units(u128::MAX),
+            vec![Hash32::new([3; 32])], vec![Hash32::new([4; 32])], vec![1],
+        ).unwrap();
 
-        assert_eq!(
-            state.apply_transaction(
-                &test_transaction(network, 1, 2),
-                network,
-                BlockHeight::new(10),
-                &AcceptProofs
-            ),
-            Err(ApplyError::FeeOverflow)
-        );
-        assert!(state.spent_nullifiers.is_empty());
-        assert!(state.output_commitments.is_empty());
+        state.apply_transaction(&first, network, BlockHeight::new(10), &AcceptProofs).unwrap();
+        state.apply_transaction(&second, network, BlockHeight::new(10), &AcceptProofs).unwrap();
+
+        assert!(state.contains_nullifier(&Hash32::new([1; 32])));
+        assert!(state.contains_nullifier(&Hash32::new([3; 32])));
+        assert!(state.storage_entries().iter().all(|(key, _)| key.as_slice() != &[0x03]));
     }
 }

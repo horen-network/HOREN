@@ -344,6 +344,7 @@ pub fn validate_block<P: ProofOfWork, V: ProofVerifier>(
     }
 
     let mut next_state = parent_state.clone();
+    let mut block_fees = horen_primitives::Amount::from_units(0);
     for transaction in body.transactions() {
         next_state
             .apply_transaction(
@@ -353,6 +354,9 @@ pub fn validate_block<P: ProofOfWork, V: ProofVerifier>(
                 proof_verifier,
             )
             .map_err(BlockValidationError::Transaction)?;
+        block_fees = block_fees
+            .checked_add(transaction.fee())
+            .ok_or(BlockValidationError::Transaction(ApplyError::FeeOverflow))?;
     }
 
     let state_root = next_state.state_commitment();
@@ -387,7 +391,7 @@ pub fn validate_block<P: ProofOfWork, V: ProofVerifier>(
         hash,
         transaction_root,
         state_root,
-        total_fees: next_state.accumulated_fees().units(),
+        total_fees: block_fees.units(),
         resulting_state: next_state,
         state_changes,
         validated_header: header.encode(),
@@ -530,7 +534,7 @@ where
         hash,
         transaction_root,
         state_root,
-        total_fees: next_state.accumulated_fees().units(),
+        total_fees: block_fees.units(),
         resulting_state: next_state,
         state_changes,
         validated_header: header.encode(),
@@ -964,7 +968,28 @@ mod tests {
         let validated = validate_block(&header, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept).unwrap();
         assert_eq!(validated.total_fees, 14);
         assert_eq!(validated.resulting_state.state_commitment(), header.state_root());
-        assert_eq!(parent.accumulated_fees().units(), 0);
+    }
+
+    #[test]
+    fn block_fee_overflow_is_rejected_without_mutating_parent_state() {
+        let network = NetworkId::new([4; 16]);
+        let first = ShieldedTransaction::new(
+            network, BlockHeight::new(5), Amount::from_units(u128::MAX),
+            vec![Hash32::new([11; 32])], vec![Hash32::new([12; 32])], vec![1],
+        ).unwrap();
+        let second = ShieldedTransaction::new(
+            network, BlockHeight::new(5), Amount::from_units(1),
+            vec![Hash32::new([13; 32])], vec![Hash32::new([14; 32])], vec![1],
+        ).unwrap();
+        let parent = ChainState::default();
+        let body = BlockBody::new(vec![first, second]).unwrap();
+        let header = header(&body, &parent);
+        assert_eq!(
+            validate_block(&header, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept),
+            Err(BlockValidationError::Transaction(ApplyError::FeeOverflow))
+        );
+        assert!(!parent.contains_nullifier(&Hash32::new([11; 32])));
+        assert!(!parent.contains_nullifier(&Hash32::new([13; 32])));
     }
 
     #[test]
@@ -1200,6 +1225,5 @@ mod tests {
         let header = header(&body, &resulting);
         assert_eq!(validate_block(&header, &body, context(), 720, &parent, &FixedPow, &Reject),
             Err(BlockValidationError::Transaction(ApplyError::InvalidProof)));
-        assert_eq!(parent.accumulated_fees().units(), 0);
     }
 }
