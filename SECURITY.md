@@ -1,19 +1,23 @@
-# Security Policy
+# HOREN Security Policy
 
-## Supported Versions
+Security is a core project requirement. The project is experimental; there is no production network or real-funds service.
 
-See our website for versions of Bitcoin Core that are currently supported with
-security updates: https://bitcoincore.org/en/lifecycle/#schedule
+## Reporting a vulnerability
 
-## Reporting a Vulnerability
+Please do not publish exploitable details, private keys, recovery material, or sensitive user data in public issues or pull requests.
 
-To report security issues send an email to security@bitcoincore.org (not for support).
+Use GitHub's **Security** tab to submit a private vulnerability report if private vulnerability reporting is enabled for this repository. If that option is unavailable, contact the repository owner privately through their verified GitHub profile and request a secure reporting channel. Do not send secrets in a public issue.
 
-The following keys may be used to communicate sensitive information to developers:
+A useful report includes:
+- A concise description and affected commit, file, or component.
+- Preconditions and impact.
+- Reproduction steps or a proof of concept that does not expose real secrets or endanger users.
+- Any suggested mitigation.
 
-| Name | Fingerprint |
-|------|-------------|
-| Michael Ford | E777 299F C265 DD04 7930  70EB 944D 35F9 AC3D B76A |
-| Ava Chow | 1528 1230 0785 C964 44D3  334D 1756 5732 E08E 5E41 |
+## Handling
 
-You can import a key by running the following command with that individual’s fingerprint: `gpg --keyserver hkps://keys.openpgp.org --recv-keys "<fingerprint>"` Ensure that you put quotes around fingerprints containing spaces.
+Reports will be triaged by project maintainers. Please allow time for investigation and coordinated disclosure. Do not assume a report is accepted, fixed, or eligible for a reward until a maintainer confirms it.
+
+## Scope
+
+Security-sensitive areas include consensus and state transitions, transaction validation, cryptographic proof verification, key management and recovery, privacy leakage, peer-to-peer networking, build/release infrastructure, and supply-chain dependencies.
