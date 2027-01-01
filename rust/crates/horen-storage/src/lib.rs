@@ -457,6 +457,27 @@ mod tests {
     }
 
     #[test]
+    fn first_activation_from_a_tip_materializes_its_full_ancestry() {
+        let dir = tempdir().unwrap();
+        let store = ChainStore::open(dir.path().join("chain.redb")).unwrap();
+        let g = block(11, None, 0, 1);
+        let a = block(12, Some(g.hash), 1, 2);
+        let b = block(13, Some(a.hash), 2, 3);
+        store.insert_block(&g, &[change(b"root", Some(b"yes"))]).unwrap();
+        store.insert_block(&a, &[change(b"middle", Some(b"yes"))]).unwrap();
+        store.insert_block(&b, &[change(b"tip", Some(b"yes"))]).unwrap();
+
+        assert!(store.activate_tip(b.hash).unwrap());
+        assert_eq!(store.tip().unwrap().unwrap().hash, b.hash);
+        assert_eq!(store.canonical_hash(0).unwrap(), Some(g.hash));
+        assert_eq!(store.canonical_hash(1).unwrap(), Some(a.hash));
+        assert_eq!(store.canonical_hash(2).unwrap(), Some(b.hash));
+        assert_eq!(store.get_state(b"root").unwrap(), Some(b"yes".to_vec()));
+        assert_eq!(store.get_state(b"middle").unwrap(), Some(b"yes".to_vec()));
+        assert_eq!(store.get_state(b"tip").unwrap(), Some(b"yes".to_vec()));
+    }
+
+    #[test]
     fn higher_work_fork_reorg_restores_and_reapplies_state_atomically() {
         let dir = tempdir().unwrap();
         let store = ChainStore::open(dir.path().join("chain.redb")).unwrap();
