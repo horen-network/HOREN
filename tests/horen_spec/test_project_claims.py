@@ -56,6 +56,11 @@ class ProjectClaimsTests(unittest.TestCase):
         self.assertIn("not a current executable architecture", architecture.read_text(encoding="utf-8"))
         self.assertIn("release blockers", adversarial.read_text(encoding="utf-8").lower())
 
+    def test_main_spec_workflow_preserves_each_commit_run(self):
+        workflow = (ROOT / ".github/workflows/horen-spec.yml").read_text(encoding="utf-8")
+        self.assertIn("group: horen-spec-${{ github.run_id }}", workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

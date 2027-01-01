@@ -9,9 +9,11 @@ on:
 permissions:
   contents: read
 
+# Each invocation gets its own concurrency group. A newer main push must not
+# cancel validation for an earlier commit; queued/cancelled runs are not passes.
 concurrency:
-  group: horen-spec-${{ github.ref }}
-  cancel-in-progress: true
+  group: horen-spec-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   validate:
