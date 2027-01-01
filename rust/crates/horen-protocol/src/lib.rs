@@ -440,8 +440,8 @@ pub enum StateDecodeError {
 
 impl ChainState {
     /// Rebuild the modeled consensus state from the canonical storage schema.
-    /// Unknown keys and malformed values fail closed; absent fee metadata is
-    /// interpreted as zero for an empty genesis state.
+    /// Unknown keys and malformed values fail closed; absent issuance metadata
+    /// is interpreted as zero for an empty genesis state.
     pub fn from_storage_entries<I>(entries: I) -> Result<Self, StateDecodeError>
     where
         I: IntoIterator<Item = (Vec<u8>, Vec<u8>)>,
@@ -795,8 +795,15 @@ mod tests {
             Err(StateDecodeError::InvalidKey)
         );
         assert_eq!(
-            ChainState::from_storage_entries(vec![(vec![0x01].into_iter().chain([7; 32]).collect(), vec![1])]),
+            ChainState::from_storage_entries(vec![(
+                vec![0x01].into_iter().chain([7; 32]).collect(),
+                vec![2],
+            )]),
             Err(StateDecodeError::InvalidValue)
+        );
+        assert_eq!(
+            ChainState::from_storage_entries(vec![(vec![0x01], vec![1])]),
+            Err(StateDecodeError::InvalidKey)
         );
     }
 
