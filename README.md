@@ -39,7 +39,8 @@ The exact difficulty and fork-choice rules, cryptographic circuits and parameter
 | `docs/security/` | Threat models, recovery analysis, and security review requirements |
 | `docs/adr/` | Architecture Decision Records and unresolved decisions |
 | `docs/development/` | Implementation stages, release gates, and repository governance |
-| `src/`, `test/`, `depends/` | Legacy Bitcoin Core-derived source and build foundation; not an HOREN protocol node |\n| `rust/` | Clean Rust workspace for the independent HOREN implementation; currently protocol-neutral primitives only |
+| `src/`, `test/`, `depends/` | Legacy Bitcoin Core-derived source and build foundation; not an HOREN protocol node |
+| `rust/` | Clean Rust workspace for the independent HOREN implementation; currently protocol-neutral primitives only |
 | `tools/horen_spec/`, `tests/horen_spec/` | Manifest validator and regression tests |
 
 ## Validate the current specification
