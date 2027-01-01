@@ -459,7 +459,7 @@ mod tests {
         let b = block(3, Some(g.hash), 1, 3);
         let b2 = block(4, Some(b.hash), 2, 4);
         store.insert_block(&g, &[change(b"owner", Some(b"genesis"))]).unwrap();
-        store.insert_block(&a, &[change(b"owner", Some(b"branch-a"))]).unwrap();
+        store.insert_block(&a, &[change(b"owner", Some(b"branch-a")), change(b"a-only", Some(b"must-be-rolled-back"))]).unwrap();
         store.insert_block(&b, &[change(b"owner", Some(b"branch-b"))]).unwrap();
         store.insert_block(&b2, &[change(b"extra", Some(b"branch-b-tip"))]).unwrap();
         assert!(store.activate_tip(g.hash).unwrap());
@@ -469,6 +469,7 @@ mod tests {
         assert_eq!(store.tip().unwrap().unwrap().hash, b2.hash);
         assert_eq!(store.canonical_hash(1).unwrap(), Some(b.hash));
         assert_eq!(store.get_state(b"owner").unwrap(), Some(b"branch-b".to_vec()));
+        assert_eq!(store.get_state(b"a-only").unwrap(), None);
         assert_eq!(store.get_state(b"extra").unwrap(), Some(b"branch-b-tip".to_vec()));
         assert_eq!(store.canonical_hash(2).unwrap(), Some(b2.hash));
     }
