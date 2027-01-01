@@ -332,6 +332,30 @@ impl ChainState {
         Hash32::new(*hasher.finalize().as_bytes())
     }
 
+    /// Export the modeled state using reserved, deterministic storage keys.
+    /// Prefixes: 0x01 = spent nullifier, 0x02 = output commitment,
+    /// 0x03 = accumulated fee total. This is an internal prototype schema.
+    pub fn storage_entries(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let mut entries = Vec::with_capacity(
+            self.spent_nullifiers.len() + self.output_commitments.len() + 1,
+        );
+        for item in &self.spent_nullifiers {
+            let mut key = Vec::with_capacity(33);
+            key.push(0x01);
+            key.extend_from_slice(item.as_bytes());
+            entries.push((key, vec![1]));
+        }
+        for item in &self.output_commitments {
+            let mut key = Vec::with_capacity(33);
+            key.push(0x02);
+            key.extend_from_slice(item.as_bytes());
+            entries.push((key, vec![1]));
+        }
+        entries.push((vec![0x03], self.accumulated_fees.units().to_le_bytes().to_vec()));
+        entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        entries
+    }
+
     pub fn contains_nullifier(&self, nullifier: &Hash32) -> bool {
         self.spent_nullifiers.contains(nullifier)
     }

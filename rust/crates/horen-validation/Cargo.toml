@@ -11,6 +11,7 @@ blake3 = "=1.8.9"
 horen-consensus = { path = "../horen-consensus" }
 horen-primitives = { path = "../horen-primitives" }
 horen-protocol = { path = "../horen-protocol" }
+horen-storage = { path = "../horen-storage" }
 
 [lints]
 workspace = true

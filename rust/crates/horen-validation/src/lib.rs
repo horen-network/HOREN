@@ -17,6 +17,8 @@ use horen_protocol::{
     ApplyError, ChainState, DecodeError, ProofVerifier, ShieldedTransaction,
     MAX_ENCODED_TRANSACTION_BYTES,
 };
+use horen_storage::{BlockRecord, StateChange};
+use std::collections::BTreeMap;
 
 pub const MAX_BLOCK_TRANSACTIONS: usize = 10_000;
 pub const MAX_BLOCK_BODY_BYTES: usize = 4 * 1024 * 1024;
@@ -181,6 +183,31 @@ pub struct ValidatedBlock {
     pub state_root: Hash32,
     pub total_fees: u128,
     pub resulting_state: ChainState,
+    /// Deterministic delta from the parent state, ready for ChainStore.
+    pub state_changes: Vec<StateChange>,
+}
+
+impl ValidatedBlock {
+    /// Build the persistent record and state delta expected by ChainStore.
+    /// The caller supplies cumulative work derived from the validated target.
+    pub fn into_storage_parts(
+        self,
+        header: &BlockHeader,
+        body: &BlockBody,
+        parent: Option<Hash32>,
+        cumulative_work: [u8; 32],
+    ) -> Result<(BlockRecord, Vec<StateChange>), BodyError> {
+        let encoded_body = body.encode()?;
+        let record = BlockRecord {
+            hash: self.hash,
+            parent,
+            height: header.height().get(),
+            cumulative_work,
+            header: header.encode().to_vec(),
+            body: encoded_body,
+        };
+        Ok((record, self.state_changes))
+    }
 }
 
 /// Validate one block against a parent-state snapshot. The input state is
@@ -225,12 +252,33 @@ pub fn validate_block<P: ProofOfWork, V: ProofVerifier>(
     let hash = validate_header_hash(header, context, future_drift_seconds, pow)
         .map_err(BlockValidationError::Header)?;
 
+    let before: BTreeMap<Vec<u8>, Vec<u8>> = parent_state.storage_entries().into_iter().collect();
+    let after: BTreeMap<Vec<u8>, Vec<u8>> = next_state.storage_entries().into_iter().collect();
+    let mut state_changes = Vec::new();
+    for (key, value) in &after {
+        if before.get(key) != Some(value) {
+            state_changes.push(StateChange {
+                key: key.clone(),
+                value: Some(value.clone()),
+            });
+        }
+    }
+    for key in before.keys() {
+        if !after.contains_key(key) {
+            state_changes.push(StateChange {
+                key: key.clone(),
+                value: None,
+            });
+        }
+    }
+
     Ok(ValidatedBlock {
         hash,
         transaction_root,
         state_root,
         total_fees: next_state.accumulated_fees().units(),
         resulting_state: next_state,
+        state_changes,
     })
 }
 
@@ -339,6 +387,25 @@ mod tests {
         let dup_header = header(&duplicate, &duplicate_state);
         assert!(matches!(validate_block(&dup_header, &duplicate, context(), 720, &parent, &FixedPow, &AlwaysAccept),
             Err(BlockValidationError::Transaction(_))));
+    }
+
+    #[test]
+    fn validated_block_exports_deterministic_storage_delta() {
+        let parent = ChainState::default();
+        let body = BlockBody::new(vec![tx(1, 2)]).unwrap();
+        let mut resulting = parent.clone();
+        resulting.apply_transaction(&tx(1, 2), NetworkId::new([4; 16]),
+            BlockHeight::new(5), &AlwaysAccept).unwrap();
+        let header = header(&body, &resulting);
+        let validated = validate_block(&header, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept).unwrap();
+        assert_eq!(validated.state_changes.len(), 3);
+        let (record, changes) = validated.into_storage_parts(
+            &header, &body, Some(Hash32::new([3; 32])), [2; 32],
+        ).unwrap();
+        assert_eq!(record.hash, Hash32::new([0; 32]));
+        assert_eq!(record.height, 5);
+        assert_eq!(record.parent, Some(Hash32::new([3; 32])));
+        assert_eq!(changes.len(), 3);
     }
 
     #[test]
