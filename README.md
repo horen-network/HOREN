@@ -39,10 +39,12 @@ Open decisions are intentionally not filled with inherited defaults. A feature i
 | Path | Purpose |
 |---|---|
 | `spec/` | Machine-readable draft manifest, schema, and future test-vector requirements |
-| `docs/architecture/` | Protocol architecture and design constraints |
+| `docs/architecture/` | Protocol architecture, subsystem boundaries, and design constraints |
+| `docs/security/adversarial-test-catalog.md` | Adversarial test families and release blockers |
+| `docs/development/workstream-plan-v1.md` | Engineering workstreams, dependencies, and acceptance gates |
+| `docs/research/evidence-register.md` | Research evidence and source-reuse requirements |
 | `docs/security/` | Threat models, recovery analysis, and security review requirements |
 | `docs/adr/` | Architecture Decision Records and unresolved decisions |
-| `docs/research/` | Comparative research and evaluation criteria |
 | `docs/development/` | Implementation stages, release gates, and repository governance |
 | `src/`, `test/`, `depends/` | Current node-engine source, test, and build foundation; provenance and licensing are documented separately |
 | `tools/horen_spec/`, `tests/horen_spec/` | Manifest validator and regression tests |
@@ -60,9 +62,9 @@ A passing result verifies only the manifest's structural and safety invariants. 
 
 ## How decisions and contributions work
 
-Ideas, issues, and code proposals are welcome. Changes to the protected `main` branch must be submitted as pull requests. Only project maintainers decide whether a proposal is accepted and merged. Opening a pull request does not imply approval.
+Ideas, issues, and code proposals are welcome. The intended workflow is pull-request-only, with merge decisions reserved to project maintainers. **GitHub branch protection is not currently active**; repository administrators must enable the `HOREN-main-protection` ruleset. Until it is active, GitHub does not technically enforce the intended restriction. Opening a pull request does not imply approval.
 
-Before implementation, proposals should explain the problem, alternatives, security and privacy implications, tests, and any unresolved assumptions. See [Contributing](CONTRIBUTING.md), [repository governance](docs/development/repository-governance.md), and the [implementation plan](docs/development/implementation-plan.md).
+Before implementation, proposals should explain the problem, alternatives, security and privacy implications, tests, and any unresolved assumptions. See [Contributing](CONTRIBUTING.md), [repository governance](docs/development/repository-governance.md), the [stage-gated implementation plan](docs/development/implementation-plan.md), and the [engineering workstreams](docs/development/workstream-plan-v1.md).
 
 ## Security and responsible disclosure
 
