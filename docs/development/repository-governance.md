@@ -32,9 +32,11 @@ If independent reviewers are appointed later, require at least one approval and 
 
 ## Current enforcement status
 
-This document records the intended policy; it does not itself enforce GitHub repository settings. The repository's ruleset list was checked and returned empty. The connected GitHub interface available for this change can read rulesets but does not expose a ruleset-creation or branch-protection update action. Therefore, the `main` protection rules must still be activated in GitHub repository Settings by an account with repository administration rights.
+The repository ruleset `HOREN-main-protection` (ID `31026225`) is active and targets `refs/heads/main`. GitHub confirms enforcement is `active`.
 
-Until the ruleset is active, the policy is not technically enforced. CODEOWNERS and this document help route and explain review, but neither prevents a user with write permission from pushing or deleting a branch.
+The active rules prevent branch deletion and non-fast-forward updates, require linear history and a pull request, and require review-thread resolution. The configured approval count is zero, so a second-person approval is not required. Squash and rebase are the permitted merge methods. No bypass actors are configured.
+
+The ruleset does not currently require named CI status checks. Project maintainers must still verify that all applicable checks have completed successfully before merging. CODEOWNERS routes review responsibility but is not a substitute for the ruleset.
 
 ## Review and merge sequence
 
