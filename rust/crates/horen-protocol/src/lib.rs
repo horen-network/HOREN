@@ -8,7 +8,6 @@
 
 use std::collections::HashSet;
 
-use blake3;
 
 use horen_primitives::{Amount, BlockHeight, Hash32, NetworkId};
 
@@ -288,7 +287,7 @@ pub trait ProofVerifier {
 
 /// Minimal in-memory state for replay and double-spend checks.
 /// Persistent storage and authenticated state roots are not implemented.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ChainState {
     spent_nullifiers: HashSet<Hash32>,
     output_commitments: HashSet<Hash32>,

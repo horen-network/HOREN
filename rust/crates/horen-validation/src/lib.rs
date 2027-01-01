@@ -174,7 +174,7 @@ pub enum BlockValidationError {
     StateRootMismatch,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValidatedBlock {
     pub hash: Hash32,
     pub transaction_root: Hash32,
