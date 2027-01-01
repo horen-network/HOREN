@@ -1,4 +1,4 @@
-# Repository governance and protected main branch
+# Repository governance and main-branch controls
 
 ## Decision authority
 
@@ -32,11 +32,9 @@ If independent reviewers are appointed later, require at least one approval and 
 
 ## Current enforcement status
 
-The repository ruleset `HOREN-main-protection` (ID `31026225`) is active and targets `refs/heads/main`. GitHub confirms enforcement is `active`.
+As of 2027-01-01, GitHub reports the `HOREN-main-protection` ruleset (ID `31026225`) as **disabled** and `main` as unprotected. Direct commits are therefore technically possible. This is not the recommended long-term control state for a public project.
 
-The active rules prevent branch deletion and non-fast-forward updates, require linear history and a pull request, and require review-thread resolution. The configured approval count is zero, so a second-person approval is not required. Squash and rebase are the permitted merge methods. No bypass actors are configured.
-
-The ruleset does not currently require named CI status checks. Project maintainers must still verify that all applicable checks have completed successfully before merging. CODEOWNERS routes review responsibility but is not a substitute for the ruleset.
+Do not describe `main` as protected while this setting remains disabled. Before inviting outside contributors or preparing a release, restore branch deletion and force-push protections, require reviewed changes, and configure named status checks after confirming successful CI runs. Do not bypass a failed or pending check.
 
 ## Review and merge sequence
 

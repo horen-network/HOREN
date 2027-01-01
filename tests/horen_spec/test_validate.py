@@ -54,8 +54,9 @@ class ManifestTests(unittest.TestCase):
     def test_network_identity_not_guessed(self):
         self.reject(lambda d: d["networks"]["mainnet"].update(genesis_hash="00" * 32))
 
-    def test_consensus_not_assumed(self):
+    def test_consensus_prototype_direction_is_pinned_but_not_mainnet_approved(self):
         self.reject(lambda d: d["consensus"].update(algorithm="sha256d"))
+        self.reject(lambda d: d["consensus"].update(status="mainnet_approved"))
 
     def test_supply_not_assumed(self):
         self.reject(lambda d: d["monetary_policy"].update(maximum_supply=21000000))
@@ -90,8 +91,9 @@ class ManifestTests(unittest.TestCase):
     def test_prp_economics_must_not_be_guessed(self):
         self.reject(lambda d: d["particle_redistribution_protocol"].update(redistribution_fraction=0.01))
 
-    def test_transaction_model_not_assumed(self):
-        self.reject(lambda d: d["transaction_model"].update(state_model="utxo"))
+    def test_transaction_prototype_envelope_is_pinned(self):
+        self.reject(lambda d: d["transaction_model"].update(state_model="transparent_utxo"))
+        self.reject(lambda d: d["transaction_model"].update(transaction_encoding="bitcoin_wire"))
 
     def test_p2p_design_gate_preserved(self):
         self.reject(lambda d: d["p2p"].update(transport_encryption="none"))

@@ -180,7 +180,7 @@
       ],
       "properties": {
         "algorithm": {
-          "type": "null"
+          "const": "RandomX Proof of Work (prototype direction; not mainnet-approved)"
         },
         "block_interval_seconds": {
           "type": "null"
@@ -204,7 +204,7 @@
           "type": "null"
         },
         "status": {
-          "const": "not_specified"
+          "const": "prototype_direction_selected"
         }
       },
       "additionalProperties": false
@@ -408,10 +408,10 @@
       ],
       "properties": {
         "state_model": {
-          "type": "null"
+          "const": "shielded_note_based_utxo"
         },
         "transaction_encoding": {
-          "type": "null"
+          "const": "HOREN shielded envelope v1 (experimental)"
         },
         "signature_scheme": {
           "type": "null"
@@ -426,7 +426,7 @@
           "type": "null"
         },
         "status": {
-          "const": "not_specified"
+          "const": "experimental_envelope_implemented"
         }
       },
       "additionalProperties": false

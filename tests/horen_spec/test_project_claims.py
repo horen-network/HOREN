@@ -12,8 +12,10 @@ class ProjectClaimsTests(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8").lower()
         self.assertIn("there is no production network", readme)
         self.assertIn("public testnet", readme)
-        self.assertIn("github branch protection is active", readme)
-        self.assertNotIn("not currently confirmed active", readme)
+        self.assertIn("legacy bitcoin core-derived source", readme)
+        governance = (ROOT / "docs/development/repository-governance.md").read_text(encoding="utf-8").lower()
+        self.assertIn("ruleset is disabled", governance)
+        self.assertIn("direct pushes", governance)
 
     def test_readme_links_resolve_to_repository_paths(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")

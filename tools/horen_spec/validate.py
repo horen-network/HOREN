@@ -100,9 +100,13 @@ def validate_manifest(data):
             require(network[field] is None, f"{name}.{field} must remain unset until protocol freeze")
 
     consensus = data["consensus"]
-    for field in FIELDS["consensus"] - {"status"}:
-        require(consensus[field] is None, f"consensus.{field} cannot be guessed")
-    require(consensus["status"] == "not_specified", "consensus status must remain unresolved")
+    require(
+        consensus["algorithm"] == "RandomX Proof of Work (prototype direction; not mainnet-approved)",
+        "consensus prototype direction changed without an ADR",
+    )
+    for field in FIELDS["consensus"] - {"algorithm", "status"}:
+        require(consensus[field] is None, f"consensus.{field} remains unset pending full specification")
+    require(consensus["status"] == "prototype_direction_selected", "consensus prototype status changed")
 
     monetary = data["monetary_policy"]
     for field in FIELDS["monetary_policy"] - {"status"}:
@@ -137,9 +141,11 @@ def validate_manifest(data):
     require(prp["status"] == "disabled_pending_design", "PRP activation gate violated")
 
     transaction = data["transaction_model"]
-    for field in FIELDS["transaction_model"] - {"status"}:
-        require(transaction[field] is None, f"transaction_model.{field} requires an approved decision")
-    require(transaction["status"] == "not_specified", "transaction model must remain unresolved")
+    require(transaction["state_model"] == "shielded_note_based_utxo", "transaction state model changed without an ADR")
+    require(transaction["transaction_encoding"] == "HOREN shielded envelope v1 (experimental)", "transaction encoding changed")
+    for field in ("signature_scheme", "address_encoding", "fee_policy", "mempool_policy"):
+        require(transaction[field] is None, f"transaction_model.{field} remains unset pending review")
+    require(transaction["status"] == "experimental_envelope_implemented", "transaction implementation status changed")
 
     p2p = data["p2p"]
     for field in ("protocol_version", "peer_discovery", "eclipse_and_sybil_defenses"):
@@ -152,11 +158,11 @@ def validate_manifest(data):
         "manifest shape and version valid",
         "independent Layer 1 identity preserved",
         "all three network launches and real-funds use blocked",
-        "consensus and monetary decisions remain explicitly unresolved",
+        "RandomX prototype direction recorded; full consensus rules remain unresolved",
         "privacy-by-default and no-transparent-downgrade invariants preserved",
         "Self-Defending Money key-compromise boundary preserved",
         "PRP remains opt-in and disabled",
-        "transaction/P2P decisions remain gated",
+        "shielded envelope prototype recorded; proof, authorization and P2P rules remain gated",
         "all release and audit gates remain enabled",
     ]
 
