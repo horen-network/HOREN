@@ -23,13 +23,17 @@
 
 **HOREN use:** requirements decomposition and candidate research only. No Monero cryptographic code is approved for reuse by this register.
 
-### Zcash protocol specification and Orchard upgrade record
-- https://zips.z.cash/protocol/protocol.pdf
-- https://zips.z.cash/zip-0257
+### Zcash Ironwood V3 / Orchard Rust implementation
+- https://github.com/zcash/orchard/tree/0.17.0 (tag commit 5fa324e3bd31ca7c6b63edc3f6f9574af589b9b8)
+- https://github.com/zcash/halo2/tree/halo2_gadgets-0.6.0 (tag commit 31bae80e65763594e455101911f3fc3f7da4ed21)
+- https://zcash.github.io/ironwood/design.html
+- https://zcash.github.io/ironwood/formal-verification.html
+- https://zips.z.cash/zip-0229
+- https://github.com/zcash/zcash/security/advisories/GHSA-ghc3-g8w4-whf9
 
-**Observed design lessons:** shielded transactions combine commitments, nullifiers, encryption, and proof verification. The NU6.2 Orchard mitigation documented a circuit correction, verifying-key change, and canonical proof-length rule. Cryptographic versioning and consensus activation must be designed together.
+**Observed design lessons:** Ironwood V3 reuses the corrected post-NU6.3 Orchard Action circuit and Halo 2 proof system while separating pool note trees and nullifier sets. BundleVersion::ironwood_v3 selects V3 note plaintexts and the post-NU6.3 circuit. The API provides a coinbase bundle type with spends disabled and a BatchValidator that binds the verifying key and rejects unsupported cross-address restrictions. The Orchard crate is dual MIT/Apache-2.0 and its current 0.17.0 release has MSRV 1.88. Historical Orchard circuit soundness flaws demonstrate why old circuit versions must be excluded and verifying-key versions pinned.
 
-**HOREN use:** proof-system lifecycle and upgrade-risk research. No proof system, curve, circuit, parameter set, or key ceremony is selected.
+**HOREN use:** selected cryptographic foundation only. HOREN does not adopt Zcash's transaction format, chain parameters, consensus, pool state, or address encoding. HOREN-specific network binding, state, issuance, policy extensions, PRP, test vectors, and independent audit remain required.
 
 ### Elements Confidential Transactions
 - https://elementsproject.org/features/confidential-transactions

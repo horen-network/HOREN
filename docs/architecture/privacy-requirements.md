@@ -28,6 +28,8 @@ Document separately what is protected against a passive chain observer, a global
 - Wallet backups, telemetry, crash reports, notifications, and recovery flows are included in privacy review.
 - Privacy degradation during upgrades is an explicit consensus and migration decision.
 
-## Candidate comparison is not a selection
+## Selected implementation foundation and remaining boundaries
 
-Monero's technical documentation separates sender, recipient, amount, and IP privacy; Zcash specifies shielded transaction components and proof verification; Elements describes confidential amounts/assets. These are distinct approaches with different guarantees. HOREN must compare exact versions, assumptions, audits, performance, and composition risks before selecting any.
+HOREN selects the Ironwood V3 Action construction exposed by zcash/orchard v0.17.0 as the initial shielded-note cryptographic foundation (ADR 0010). This provides mature note commitments, nullifiers, encrypted notes, value commitments, Action proofs, and an output-only coinbase builder. It does not provide HOREN's transaction format, network domain separation, full-node state management, Self-Defending Money, or PRP. HOREN must use its own note commitment tree and nullifier set and bind its network/genesis identity into the transaction authorization digest.
+
+Monero remains a comparison source for network privacy and metadata resistance; Elements remains a comparison source for confidential value commitments. Neither is selected as the shielded transaction engine. The HOREN integration must enforce the upstream note-value and signed value-balance ranges with checked conversions, and it must never use the historical insecure pre-NU6.2 circuit. Independent review is required because upstream security evidence does not automatically cover HOREN's modifications or composition.
