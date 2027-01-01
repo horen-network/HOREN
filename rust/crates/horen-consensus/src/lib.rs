@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 
 mod chainwork;
 mod difficulty;
+mod genesis;
 mod monetary;
 
 pub use chainwork::{compare_fork_work, ChainWork, ForkChoice, WorkError};
@@ -19,6 +20,7 @@ pub use difficulty::{
     FUTURE_TIME_LIMIT_SECONDS, MAX_SOLVE_TIME_SECONDS, MEDIAN_TIME_WINDOW,
     TARGET_BLOCK_SECONDS,
 };
+pub use genesis::{GenesisDescriptor, GenesisDescriptorError};
 pub use monetary::{
     maximum_coinbase_claim, founder_vested_amount, FounderVestingSchedule,
     MonetaryError, MonetaryParameters,

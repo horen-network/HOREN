@@ -8,5 +8,6 @@ rust-version.workspace = true
 [dependencies]
 horen-primitives = { path = "../horen-primitives" }
 primitive-types = { version = "=0.14.0", default-features = false, features = ["std"] }
+blake3 = "=1.8.9"
 [lints]
 workspace = true
