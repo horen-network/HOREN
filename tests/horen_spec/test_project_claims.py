@@ -62,5 +62,16 @@ class ProjectClaimsTests(unittest.TestCase):
         self.assertIn("cancel-in-progress: false", workflow)
 
 
+    def test_randomx_and_chainwork_sources_are_integrated(self):
+        self.assertTrue((ROOT / "rust/crates/horen-pow/src/lib.rs").is_file())
+        self.assertTrue((ROOT / "rust/crates/horen-consensus/src/difficulty.rs").is_file())
+        self.assertTrue((ROOT / "rust/crates/horen-consensus/src/chainwork.rs").is_file())
+        self.assertTrue((ROOT / "docs/architecture/consensus-profile-v0.1.md").is_file())
+        self.assertTrue((ROOT / "docs/research/third-party-dependencies.md").is_file())
+        workspace = (ROOT / "rust/Cargo.toml").read_text(encoding="utf-8")
+        self.assertIn('"crates/horen-pow"', workspace)
+        self.assertIn('randomx-rs = "=1.6.0"', (ROOT / "rust/crates/horen-pow/Cargo.toml").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

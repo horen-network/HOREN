@@ -42,7 +42,8 @@ The exact difficulty and fork-choice rules, cryptographic circuits and parameter
 | `docs/development/` | Implementation stages, release gates, repository governance, and main-integration audit |
 | `docs/development/legacy-bitcoin-core-reference-map.md` | Navigation map for auditing and isolating the legacy Bitcoin Core-derived C++ tree |
 | `src/`, `test/`, `depends/` | Legacy Bitcoin Core-derived source and build foundation; not an HOREN protocol node |
-| `rust/` | Independent Rust workspace with bounded primitives, experimental shielded transaction/state logic, a block-header boundary, and owner spending-policy evaluator; not yet a full node |
+| `rust/crates/horen-pow` | Pinned upstream RandomX verifier and delayed branch-relative key schedule |
+| `rust/` | Independent Rust workspace with bounded primitives, experimental shielded transaction/state logic, a block-header boundary, and owner spending-policy evaluator, LWMA difficulty and cumulative chain-work primitives; not yet a full node |
 | `tools/horen_spec/`, `tests/horen_spec/` | Manifest validator and regression tests |
 
 ## Validate the current specification

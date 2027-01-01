@@ -21,3 +21,18 @@ cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D war
 ```
 
 Unsafe Rust is forbidden workspace-wide. Any future FFI boundary must be isolated in a dedicated crate with an explicit safety case and tests.
+
+
+## RandomX and proof of work
+
+`horen-pow` wraps the pinned upstream RandomX implementation through
+`randomx-rs`. The verifier uses light mode and includes an upstream
+known-answer test. The delayed key schedule and genesis bootstrap key are
+documented in `docs/architecture/consensus-profile-v0.1.md`.
+
+## Difficulty and chain work
+
+`horen-consensus` now contains an experimental single-algorithm LWMA
+difficulty function (60-block window, 120-second target) and exact 256-bit
+cumulative work accounting. Equal-work forks do not force a reorganization.
+These parameters remain test-network candidates pending simulation and review.
