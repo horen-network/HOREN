@@ -120,7 +120,8 @@ fn decode_block(bytes: &[u8], hash: Hash32) -> Result<BlockRecord, StorageError>
 fn encode_changes(changes: &[StateChange]) -> Result<Vec<u8>, StorageError> {
     if changes.len() > MAX_CHANGES { return Err(StorageError("too many state changes".into())); }
     let mut seen = HashSet::with_capacity(changes.len());
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(4);
+    out.extend_from_slice(&(changes.len() as u32).to_be_bytes());
     let mut encoded_len = 4usize;
     for change in changes {
         if change.key.is_empty() || change.key.len() > MAX_KEY_BYTES || !seen.insert(change.key.as_slice()) {
@@ -623,7 +624,12 @@ mod tests {
             })
             .collect();
         let encoded = encode_changes(&changes).unwrap();
-        assert_eq!(decode_changes(&encoded).unwrap().len(), changes.len());
+        assert_eq!(u32::from_be_bytes(encoded[..4].try_into().unwrap()) as usize, changes.len());
+        assert_eq!(decode_changes(&encoded).unwrap(), changes);
+
+        let empty = encode_changes(&[]).unwrap();
+        assert_eq!(empty, 0u32.to_be_bytes());
+        assert!(decode_changes(&empty).unwrap().is_empty());
 
         let too_many: Vec<StateChange> = (0..=MAX_CHANGES)
             .map(|index| StateChange {
