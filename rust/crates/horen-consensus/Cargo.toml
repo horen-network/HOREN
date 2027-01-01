@@ -1,0 +1,13 @@
+[package]
+name = "horen-consensus"
+version = "0.1.0"
+description = "Experimental HOREN block-header encoding and contextual validation boundary"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+horen-primitives = { path = "../horen-primitives" }
+
+[lints]
+workspace = true

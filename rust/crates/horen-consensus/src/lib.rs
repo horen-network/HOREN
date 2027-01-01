@@ -1,0 +1,453 @@
+#![forbid(unsafe_code)]
+
+//! Experimental HOREN block-header boundary.
+//!
+//! This crate does not implement RandomX, difficulty retargeting, chain-work
+//! accumulation, persistent chain selection, or genesis construction.
+
+use horen_primitives::{BlockHeight, Hash32, NetworkId};
+use std::cmp::Ordering;
+
+pub const HEADER_VERSION: u16 = 1;
+pub const HEADER_ENCODED_LEN: usize = 170;
+
+/// Fixed-width target interpreted as an unsigned big-endian integer.
+/// A candidate proof digest is valid when digest <= target.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PowTarget([u8; 32]);
+
+impl PowTarget {
+    pub const fn new(big_endian: [u8; 32]) -> Self {
+        Self(big_endian)
+    }
+
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.0.iter().all(|byte| *byte == 0)
+    }
+
+    pub fn accepts(&self, digest: &Hash32) -> bool {
+        digest.as_bytes().iter().cmp(self.0.iter()) != Ordering::Greater
+    }
+}
+
+/// Canonical prototype block header. Hash fields are opaque 32-byte values;
+/// their hash functions and domain separation remain protocol decisions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockHeader {
+    version: u16,
+    network_id: NetworkId,
+    height: BlockHeight,
+    previous_block: Hash32,
+    timestamp: u64,
+    transaction_root: Hash32,
+    state_root: Hash32,
+    target: PowTarget,
+    nonce: u64,
+}
+
+impl BlockHeader {
+    #[allow(clippy::too_many_arguments)]
+    pub const fn new(
+        network_id: NetworkId,
+        height: BlockHeight,
+        previous_block: Hash32,
+        timestamp: u64,
+        transaction_root: Hash32,
+        state_root: Hash32,
+        target: PowTarget,
+        nonce: u64,
+    ) -> Self {
+        Self {
+            version: HEADER_VERSION,
+            network_id,
+            height,
+            previous_block,
+            timestamp,
+            transaction_root,
+            state_root,
+            target,
+            nonce,
+        }
+    }
+
+    pub const fn height(&self) -> BlockHeight {
+        self.height
+    }
+
+    pub const fn timestamp(&self) -> u64 {
+        self.timestamp
+    }
+
+    pub const fn target(&self) -> PowTarget {
+        self.target
+    }
+
+    /// Fixed 170-byte v1 encoding. Integer fields are little-endian;
+    /// target and digest byte strings are compared as unsigned big-endian.
+    pub fn encode(&self) -> [u8; HEADER_ENCODED_LEN] {
+        let mut out = [0u8; HEADER_ENCODED_LEN];
+        let mut cursor = 0usize;
+
+        write(&mut out, &mut cursor, &self.version.to_le_bytes());
+        write(&mut out, &mut cursor, self.network_id.as_bytes());
+        write(&mut out, &mut cursor, &self.height.get().to_le_bytes());
+        write(&mut out, &mut cursor, self.previous_block.as_bytes());
+        write(&mut out, &mut cursor, &self.timestamp.to_le_bytes());
+        write(&mut out, &mut cursor, self.transaction_root.as_bytes());
+        write(&mut out, &mut cursor, self.state_root.as_bytes());
+        write(&mut out, &mut cursor, self.target.as_bytes());
+        write(&mut out, &mut cursor, &self.nonce.to_le_bytes());
+
+        debug_assert_eq!(cursor, HEADER_ENCODED_LEN);
+        out
+    }
+
+    /// Decode exactly one fixed-width header. Unknown versions and extra
+    /// bytes are rejected rather than silently normalized.
+    pub fn decode(bytes: &[u8]) -> Result<Self, HeaderDecodeError> {
+        if bytes.len() < HEADER_ENCODED_LEN {
+            return Err(HeaderDecodeError::Truncated);
+        }
+        if bytes.len() > HEADER_ENCODED_LEN {
+            return Err(HeaderDecodeError::TrailingBytes);
+        }
+
+        let mut reader = Reader { bytes, pos: 0 };
+        let version = reader.u16()?;
+        if version != HEADER_VERSION {
+            return Err(HeaderDecodeError::UnsupportedVersion);
+        }
+
+        let network_id = NetworkId::new(reader.array::<16>()?);
+        let height = BlockHeight::new(reader.u64()?);
+        let previous_block = Hash32::new(reader.array::<32>()?);
+        let timestamp = reader.u64()?;
+        let transaction_root = Hash32::new(reader.array::<32>()?);
+        let state_root = Hash32::new(reader.array::<32>()?);
+        let target = PowTarget::new(reader.array::<32>()?);
+        let nonce = reader.u64()?;
+
+        debug_assert_eq!(reader.pos, HEADER_ENCODED_LEN);
+        Ok(Self {
+            version,
+            network_id,
+            height,
+            previous_block,
+            timestamp,
+            transaction_root,
+            state_root,
+            target,
+            nonce,
+        })
+    }
+}
+
+fn write<const N: usize>(output: &mut [u8; N], cursor: &mut usize, bytes: &[u8]) {
+    let end = *cursor + bytes.len();
+    output[*cursor..end].copy_from_slice(bytes);
+    *cursor = end;
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, length: usize) -> Result<&'a [u8], HeaderDecodeError> {
+        let end = self
+            .pos
+            .checked_add(length)
+            .ok_or(HeaderDecodeError::Truncated)?;
+        let part = self
+            .bytes
+            .get(self.pos..end)
+            .ok_or(HeaderDecodeError::Truncated)?;
+        self.pos = end;
+        Ok(part)
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], HeaderDecodeError> {
+        self.take(N)?
+            .try_into()
+            .map_err(|_| HeaderDecodeError::Truncated)
+    }
+
+    fn u16(&mut self) -> Result<u16, HeaderDecodeError> {
+        Ok(u16::from_le_bytes(self.array()?))
+    }
+
+    fn u64(&mut self) -> Result<u64, HeaderDecodeError> {
+        Ok(u64::from_le_bytes(self.array()?))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HeaderDecodeError {
+    Truncated,
+    TrailingBytes,
+    UnsupportedVersion,
+}
+
+/// Parent-chain facts supplied by the caller. They must be derived from a
+/// validated candidate parent branch, not from local relay policy.
+#[derive(Clone, Copy, Debug)]
+pub struct HeaderContext {
+    pub expected_network: NetworkId,
+    pub expected_height: BlockHeight,
+    pub expected_parent: Hash32,
+    pub expected_target: PowTarget,
+    pub median_time_past: u64,
+    pub adjusted_now: u64,
+}
+
+/// Proof-of-work implementation boundary. A production implementation must
+/// bind this to a pinned RandomX build and a fully specified deterministic
+/// key/seed schedule. This trait has no production implementation yet.
+pub trait ProofOfWork {
+    fn digest(&self, canonical_header: &[u8]) -> Hash32;
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HeaderError {
+    WrongNetwork,
+    WrongHeight,
+    WrongParent,
+    ZeroTarget,
+    UnexpectedTarget,
+    TimestampNotAfterMedian,
+    TimestampTooFarInFuture,
+    InvalidProofOfWork,
+}
+
+/// Validate contextual fields and PoW without mutating chain state.
+/// Difficulty calculation and parent-branch selection are intentionally
+/// outside this function and remain unimplemented.
+pub fn validate_header<P: ProofOfWork>(
+    header: &BlockHeader,
+    context: HeaderContext,
+    future_drift_seconds: u64,
+    pow: &P,
+) -> Result<(), HeaderError> {
+    if header.network_id != context.expected_network {
+        return Err(HeaderError::WrongNetwork);
+    }
+    if header.height != context.expected_height {
+        return Err(HeaderError::WrongHeight);
+    }
+    if header.previous_block != context.expected_parent {
+        return Err(HeaderError::WrongParent);
+    }
+    if header.target.is_zero() {
+        return Err(HeaderError::ZeroTarget);
+    }
+    if header.target != context.expected_target {
+        return Err(HeaderError::UnexpectedTarget);
+    }
+    if header.timestamp <= context.median_time_past {
+        return Err(HeaderError::TimestampNotAfterMedian);
+    }
+
+    let latest_allowed = context
+        .adjusted_now
+        .checked_add(future_drift_seconds)
+        .unwrap_or(u64::MAX);
+    if header.timestamp > latest_allowed {
+        return Err(HeaderError::TimestampTooFarInFuture);
+    }
+
+    let encoded = header.encode();
+    let digest = pow.digest(&encoded);
+    if !header.target.accepts(&digest) {
+        return Err(HeaderError::InvalidProofOfWork);
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FixedDigest(Hash32);
+
+    impl ProofOfWork for FixedDigest {
+        fn digest(&self, _: &[u8]) -> Hash32 {
+            self.0
+        }
+    }
+
+    fn fixture() -> (BlockHeader, HeaderContext) {
+        let network = NetworkId::new([1; 16]);
+        let parent = Hash32::new([2; 32]);
+        let target = PowTarget::new([0xff; 32]);
+        let header = BlockHeader::new(
+            network,
+            BlockHeight::new(8),
+            parent,
+            1_100,
+            Hash32::new([3; 32]),
+            Hash32::new([4; 32]),
+            target,
+            9,
+        );
+        let context = HeaderContext {
+            expected_network: network,
+            expected_height: BlockHeight::new(8),
+            expected_parent: parent,
+            expected_target: target,
+            median_time_past: 1_000,
+            adjusted_now: 1_100,
+        };
+        (header, context)
+    }
+
+    #[test]
+    fn header_encoding_is_fixed_width_and_round_trips() {
+        let (header, _) = fixture();
+        let encoded = header.encode();
+
+        assert_eq!(encoded.len(), HEADER_ENCODED_LEN);
+        assert_eq!(&encoded[0..2], &HEADER_VERSION.to_le_bytes());
+        assert_eq!(&encoded[2..18], &[1; 16]);
+        assert_eq!(&encoded[18..26], &8u64.to_le_bytes());
+        assert_eq!(&encoded[26..58], &[2; 32]);
+        assert_eq!(&encoded[58..66], &1_100u64.to_le_bytes());
+        assert_eq!(&encoded[130..162], &[0xff; 32]);
+        assert_eq!(&encoded[162..170], &9u64.to_le_bytes());
+        assert_eq!(BlockHeader::decode(&encoded), Ok(header));
+    }
+
+    #[test]
+    fn decoder_rejects_truncated_trailing_and_unknown_version() {
+        let (header, _) = fixture();
+        let encoded = header.encode();
+
+        assert_eq!(
+            BlockHeader::decode(&encoded[..HEADER_ENCODED_LEN - 1]),
+            Err(HeaderDecodeError::Truncated)
+        );
+
+        let mut trailing = encoded.to_vec();
+        trailing.push(0);
+        assert_eq!(
+            BlockHeader::decode(&trailing),
+            Err(HeaderDecodeError::TrailingBytes)
+        );
+
+        let mut unknown = encoded;
+        unknown[0] = 2;
+        assert_eq!(
+            BlockHeader::decode(&unknown),
+            Err(HeaderDecodeError::UnsupportedVersion)
+        );
+    }
+
+    #[test]
+    fn target_uses_unsigned_big_endian_comparison() {
+        let target = PowTarget::new([0x80; 32]);
+        assert!(target.accepts(&Hash32::new([0x7f; 32])));
+        assert!(target.accepts(&Hash32::new([0x80; 32])));
+        assert!(!target.accepts(&Hash32::new([0x81; 32])));
+        assert!(PowTarget::new([0; 32]).is_zero());
+    }
+
+    #[test]
+    fn valid_header_passes_context_and_pow_checks() {
+        let (header, context) = fixture();
+        let pow = FixedDigest(Hash32::new([0; 32]));
+        assert_eq!(validate_header(&header, context, 720, &pow), Ok(()));
+    }
+
+    #[test]
+    fn wrong_network_parent_height_and_target_fail_closed() {
+        let (header, mut context) = fixture();
+        let pow = FixedDigest(Hash32::new([0; 32]));
+
+        context.expected_network = NetworkId::new([7; 16]);
+        assert_eq!(
+            validate_header(&header, context, 720, &pow),
+            Err(HeaderError::WrongNetwork)
+        );
+
+        let (_, mut context) = fixture();
+        context.expected_parent = Hash32::new([8; 32]);
+        assert_eq!(
+            validate_header(&header, context, 720, &pow),
+            Err(HeaderError::WrongParent)
+        );
+
+        let (_, mut context) = fixture();
+        context.expected_height = BlockHeight::new(9);
+        assert_eq!(
+            validate_header(&header, context, 720, &pow),
+            Err(HeaderError::WrongHeight)
+        );
+
+        let (_, mut context) = fixture();
+        context.expected_target = PowTarget::new([0x7f; 32]);
+        assert_eq!(
+            validate_header(&header, context, 720, &pow),
+            Err(HeaderError::UnexpectedTarget)
+        );
+    }
+
+    #[test]
+    fn zero_target_timestamp_and_invalid_pow_fail_closed() {
+        let (header, mut context) = fixture();
+        let pow = FixedDigest(Hash32::new([0; 32]));
+
+        context.expected_target = PowTarget::new([0; 32]);
+        let zero_target_header = BlockHeader::new(
+            NetworkId::new([1; 16]),
+            BlockHeight::new(8),
+            Hash32::new([2; 32]),
+            1_100,
+            Hash32::new([3; 32]),
+            Hash32::new([4; 32]),
+            PowTarget::new([0; 32]),
+            9,
+        );
+        assert_eq!(
+            validate_header(&zero_target_header, context, 720, &pow),
+            Err(HeaderError::ZeroTarget)
+        );
+
+        let (_, mut context) = fixture();
+        context.median_time_past = 1_100;
+        assert_eq!(
+            validate_header(&header, context, 720, &pow),
+            Err(HeaderError::TimestampNotAfterMedian)
+        );
+
+        let (_, mut context) = fixture();
+        context.adjusted_now = 100;
+        assert_eq!(
+            validate_header(&header, context, 720, &pow),
+            Err(HeaderError::TimestampTooFarInFuture)
+        );
+
+        let (_, context) = fixture();
+        let bad_pow = FixedDigest(Hash32::new([0xff; 32]));
+        let strict_target_header = BlockHeader::new(
+            NetworkId::new([1; 16]),
+            BlockHeight::new(8),
+            Hash32::new([2; 32]),
+            1_100,
+            Hash32::new([3; 32]),
+            Hash32::new([4; 32]),
+            PowTarget::new([0x7f; 32]),
+            9,
+        );
+        let mut strict_context = context;
+        strict_context.expected_target = PowTarget::new([0x7f; 32]);
+        assert_eq!(
+            validate_header(&strict_target_header, strict_context, 720, &bad_pow),
+            Err(HeaderError::InvalidProofOfWork)
+        );
+    }
+}
