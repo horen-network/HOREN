@@ -292,7 +292,7 @@ impl ChainStore {
                 return Err(StorageError("candidate reorganization exceeds local safety bound".into()));
             }
         }
-        if active_cursor.is_none() && candidate_cursor.parent.is_some() {
+        if current_tip.is_some() && active_cursor.is_none() && candidate_cursor.parent.is_some() {
             return Err(StorageError("candidate branch does not connect to canonical genesis".into()));
         }
         // If there is no active tip, attach the complete candidate ancestry.
