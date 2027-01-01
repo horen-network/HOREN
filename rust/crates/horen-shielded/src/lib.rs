@@ -6,11 +6,15 @@
 //! caller must construct the HOREN-specific transaction sighash, including
 //! network ID and genesis descriptor commitment, and pass it to this adapter.
 
+use blake3::Hasher;
+use horen_primitives::{BlockHeight, Hash32, NetworkId};
 use orchard::{
     bundle::{Authorized, BatchError, BatchValidator, Bundle, BundleVersion, Flags},
     circuit::{OrchardCircuitVersion, VerifyingKey},
     note::NoteVersion,
 };
+
+const TRANSACTION_SIGHASH_DOMAIN: &[u8] = b"HOREN_IRONWOOD_TX_SIGHASH_V1";
 
 /// The only shielded bundle version accepted for new HOREN funds.
 pub const fn bundle_version() -> BundleVersion {
@@ -30,6 +34,26 @@ pub const fn circuit_version() -> OrchardCircuitVersion {
 /// Output-only flags for shielded miner coinbase bundles.
 pub const fn coinbase_flags() -> Flags {
     Flags::SPENDS_DISABLED
+}
+
+/// Compute the HOREN-specific authorization digest for canonical transaction
+/// effects. The caller must supply the complete canonical effects encoding,
+/// including the shielded bundle commitment, nullifiers, outputs, fee fields,
+/// and transaction version. Network and genesis context are always bound here.
+pub fn transaction_sighash(
+    network_id: NetworkId,
+    genesis_descriptor_commitment: Hash32,
+    expiry_height: BlockHeight,
+    canonical_effects: &[u8],
+) -> [u8; 32] {
+    let mut hasher = Hasher::new();
+    hasher.update(TRANSACTION_SIGHASH_DOMAIN);
+    hasher.update(network_id.as_bytes());
+    hasher.update(genesis_descriptor_commitment.as_bytes());
+    hasher.update(&expiry_height.get().to_le_bytes());
+    hasher.update(&(canonical_effects.len() as u64).to_le_bytes());
+    hasher.update(canonical_effects);
+    *hasher.finalize().as_bytes()
 }
 
 /// A long-lived verifier. Construct once and reuse the verifying key.
@@ -58,6 +82,29 @@ impl IronwoodVerifier {
     /// The supplied sighash must already commit to all HOREN transaction
     /// effects, authorization data, NetworkId, genesis descriptor commitment,
     /// and expiry context. This adapter cannot construct that HOREN digest.
+    /// Verify a bundle while constructing the HOREN network-bound digest
+    /// from canonical transaction effects.
+    pub fn verify_bundle_for_context<R>(
+        &self,
+        bundle: &Bundle<Authorized, i64>,
+        network_id: NetworkId,
+        genesis_descriptor_commitment: Hash32,
+        expiry_height: BlockHeight,
+        canonical_effects: &[u8],
+        rng: R,
+    ) -> Result<(), ShieldedVerifyError>
+    where
+        R: rand::Rng + rand::CryptoRng,
+    {
+        let sighash = transaction_sighash(
+            network_id,
+            genesis_descriptor_commitment,
+            expiry_height,
+            canonical_effects,
+        );
+        self.verify_bundle(bundle, sighash, rng)
+    }
+
     pub fn verify_bundle<R>(
         &self,
         bundle: &Bundle<Authorized, i64>,
@@ -127,6 +174,32 @@ mod tests {
         assert_eq!(bundle_version(), BundleVersion::ironwood_v3());
         assert_eq!(note_version(), NoteVersion::V3);
         assert_eq!(circuit_version(), OrchardCircuitVersion::PostNu6_3);
+    }
+
+    #[test]
+    fn transaction_sighash_binds_network_genesis_expiry_and_effects() {
+        let network = NetworkId::new([1; 16]);
+        let genesis = Hash32::new([2; 32]);
+        let expiry = BlockHeight::new(500);
+        let effects = [3, 4, 5, 6];
+        let expected = transaction_sighash(network, genesis, expiry, &effects);
+
+        assert_ne!(
+            expected,
+            transaction_sighash(NetworkId::new([9; 16]), genesis, expiry, &effects)
+        );
+        assert_ne!(
+            expected,
+            transaction_sighash(network, Hash32::new([9; 32]), expiry, &effects)
+        );
+        assert_ne!(
+            expected,
+            transaction_sighash(network, genesis, BlockHeight::new(501), &effects)
+        );
+        assert_ne!(
+            expected,
+            transaction_sighash(network, genesis, expiry, &[3, 4, 5, 7])
+        );
     }
 
     #[test]
