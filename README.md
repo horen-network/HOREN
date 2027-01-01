@@ -22,17 +22,9 @@ PRP is a proposed, voluntary redistribution mechanism for participating holders.
 
 ## What is—and is not—decided
 
-The project has established its design goals and engineering constraints. The following protocol decisions remain open:
+The prototype direction is permissionless RandomX-based Proof of Work and a shielded note-based UTXO model. These are architecture decisions for research and prototype work, not mainnet security approvals.
 
-- Consensus and finality.
-- Transaction and state model.
-- Genesis, issuance, supply, and fee policy.
-- Privacy construction and cryptographic parameters.
-- Key authorization and decentralized recovery.
-- Peer-to-peer protocol and network parameters.
-- PRP economics and randomness.
-
-Open decisions are intentionally not filled with inherited defaults. A feature is not considered implemented merely because it appears in a design document.
+The exact difficulty and fork-choice rules, cryptographic circuits and parameters, genesis, issuance, supply, fees, recovery thresholds, P2P identity, and PRP economics remain open. No inherited Bitcoin defaults fill these gaps. A feature is not implemented merely because it appears in a design document.
 
 ## Repository guide
 
