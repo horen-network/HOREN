@@ -343,6 +343,7 @@ pub enum ChainApplyError {
     StorageBuild(StorageBuildError),
     MissingParent,
     InvalidParentHeight,
+    NotActivated,
 }
 
 impl From<StorageError> for ChainApplyError {
@@ -415,7 +416,7 @@ pub fn validate_and_store_tip_extension<P: ProofOfWork, V: ProofVerifier>(
         store, header, body, context, future_drift_seconds, pow, proof_verifier,
     )?;
     if !outcome.activated {
-        return Err(ChainApplyError::InvalidParentHeight);
+        return Err(ChainApplyError::NotActivated);
     }
     Ok(outcome.hash)
 }
