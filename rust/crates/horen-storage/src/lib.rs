@@ -392,6 +392,21 @@ impl ChainStore {
         Ok(Some(ChainTip { hash, height: block.height, cumulative_work: block.cumulative_work }))
     }
 
+    /// Return a deterministic snapshot of the currently active state.
+    /// This is suitable for rebuilding the prototype ChainState only when
+    /// the caller has established that its parent is the active chain tip.
+    pub fn state_entries(&self) -> Result<Vec<(Vec<u8>, Vec<u8>)>, StorageError> {
+        let txn = self.db.begin_read().map_err(fail)?;
+        let table = txn.open_table(STATE).map_err(fail)?;
+        let mut entries = Vec::new();
+        for item in table.iter().map_err(fail)? {
+            let (key, value) = item.map_err(fail)?;
+            entries.push((key.value().to_vec(), value.value().to_vec()));
+        }
+        entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        Ok(entries)
+    }
+
     pub fn get_state(&self, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
         let txn = self.db.begin_read().map_err(fail)?;
         let table = txn.open_table(STATE).map_err(fail)?;

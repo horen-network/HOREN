@@ -294,7 +294,64 @@ pub struct ChainState {
     accumulated_fees: Amount,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StateDecodeError {
+    InvalidKey,
+    InvalidValue,
+    DuplicateEntry,
+}
+
 impl ChainState {
+    /// Rebuild the modeled consensus state from the canonical storage schema.
+    /// Unknown keys and malformed values fail closed; absent fee metadata is
+    /// interpreted as zero for an empty genesis state.
+    pub fn from_storage_entries<I>(entries: I) -> Result<Self, StateDecodeError>
+    where
+        I: IntoIterator<Item = (Vec<u8>, Vec<u8>)>,
+    {
+        let mut state = Self::default();
+        let mut seen_nullifiers = HashSet::new();
+        let mut seen_outputs = HashSet::new();
+        let mut fees_seen = false;
+
+        for (key, value) in entries {
+            match key.as_slice() {
+                [0x01, rest @ ..] if rest.len() == 32 => {
+                    if value.as_slice() != [1] {
+                        return Err(StateDecodeError::InvalidValue);
+                    }
+                    let bytes: [u8; 32] = rest.try_into().map_err(|_| StateDecodeError::InvalidKey)?;
+                    if !seen_nullifiers.insert(Hash32::new(bytes)) {
+                        return Err(StateDecodeError::DuplicateEntry);
+                    }
+                }
+                [0x02, rest @ ..] if rest.len() == 32 => {
+                    if value.as_slice() != [1] {
+                        return Err(StateDecodeError::InvalidValue);
+                    }
+                    let bytes: [u8; 32] = rest.try_into().map_err(|_| StateDecodeError::InvalidKey)?;
+                    if !seen_outputs.insert(Hash32::new(bytes)) {
+                        return Err(StateDecodeError::DuplicateEntry);
+                    }
+                }
+                [0x03] => {
+                    if fees_seen || value.len() != 16 {
+                        return Err(StateDecodeError::InvalidValue);
+                    }
+                    let bytes: [u8; 16] = value.as_slice().try_into()
+                        .map_err(|_| StateDecodeError::InvalidValue)?;
+                    state.accumulated_fees = Amount::from_units(u128::from_le_bytes(bytes));
+                    fees_seen = true;
+                }
+                _ => return Err(StateDecodeError::InvalidKey),
+            }
+        }
+
+        state.spent_nullifiers = seen_nullifiers;
+        state.output_commitments = seen_outputs;
+        Ok(state)
+    }
+
     pub const fn accumulated_fees(&self) -> Amount {
         self.accumulated_fees
     }
@@ -539,6 +596,24 @@ mod tests {
         let encoded = transaction.encode().unwrap();
         assert_eq!(encoded.len(), MAX_ENCODED_TRANSACTION_BYTES);
         assert_eq!(ShieldedTransaction::decode(&encoded), Ok(transaction));
+    }
+
+    #[test]
+    fn storage_state_round_trips_and_rejects_unknown_schema() {
+        let network = NetworkId::new([8; 16]);
+        let mut state = ChainState::default();
+        state.apply_transaction(
+            &test_transaction(network, 4, 5),
+            network,
+            BlockHeight::new(10),
+            &AcceptProofs,
+        ).unwrap();
+        let rebuilt = ChainState::from_storage_entries(state.storage_entries()).unwrap();
+        assert_eq!(rebuilt, state);
+        assert_eq!(
+            ChainState::from_storage_entries(vec![(vec![0xff], vec![1])]),
+            Err(StateDecodeError::InvalidKey)
+        );
     }
 
     #[test]

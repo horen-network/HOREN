@@ -18,7 +18,8 @@ use horen_protocol::{
     ApplyError, ChainState, DecodeError, ProofVerifier, ShieldedTransaction,
     MAX_ENCODED_TRANSACTION_BYTES,
 };
-use horen_storage::{BlockRecord, StateChange};
+use horen_storage::{BlockRecord, ChainStore, StateChange, StorageError};
+use horen_protocol::StateDecodeError;
 use std::collections::BTreeMap;
 
 pub const MAX_BLOCK_TRANSACTIONS: usize = 10_000;
@@ -323,6 +324,74 @@ pub fn validate_block<P: ProofOfWork, V: ProofVerifier>(
         state_changes,
         validated_header: header.encode(),
     })
+}
+
+/// Errors from the safe active-tip extension path.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ChainApplyError {
+    Storage(StorageError),
+    State(StateDecodeError),
+    Validation(BlockValidationError),
+    StorageBuild(StorageBuildError),
+    ParentIsNotActiveTip,
+    MissingParent,
+    ActivationRejected,
+}
+
+impl From<StorageError> for ChainApplyError {
+    fn from(value: StorageError) -> Self { Self::Storage(value) }
+}
+
+/// Validate and persist a block that extends the current canonical tip.
+///
+/// Parent work and the prototype parent state are read from ChainStore rather
+/// than accepted from the caller. This deliberately rejects side-branch
+/// parents: branch-state reconstruction must be implemented before this API
+/// can safely validate competing branches.
+pub fn validate_and_store_tip_extension<P: ProofOfWork, V: ProofVerifier>(
+    store: &ChainStore,
+    header: &BlockHeader,
+    body: &BlockBody,
+    context: HeaderContext,
+    future_drift_seconds: u64,
+    pow: &P,
+    proof_verifier: &V,
+) -> Result<Hash32, ChainApplyError> {
+    let tip = store.tip()?.ok_or(ChainApplyError::MissingParent)?;
+    if tip.hash != header.previous_block()
+        || tip.height.checked_add(1) != Some(header.height().get())
+    {
+        return Err(ChainApplyError::ParentIsNotActiveTip);
+    }
+
+    let parent = store.get_block(tip.hash)?
+        .ok_or(ChainApplyError::MissingParent)?;
+    let parent_state = ChainState::from_storage_entries(store.state_entries()?)
+        .map_err(ChainApplyError::State)?;
+
+    let validated = validate_block(
+        header,
+        body,
+        context,
+        future_drift_seconds,
+        &parent_state,
+        pow,
+        proof_verifier,
+    ).map_err(ChainApplyError::Validation)?;
+
+    let (record, changes) = validated.into_storage_parts(
+        header,
+        body,
+        Some(parent.hash),
+        parent.cumulative_work,
+    ).map_err(ChainApplyError::StorageBuild)?;
+
+    let hash = record.hash;
+    store.insert_block(&record, &changes)?;
+    if !store.activate_tip(hash)? {
+        return Err(ChainApplyError::ActivationRejected);
+    }
+    Ok(hash)
 }
 
 #[cfg(test)]
