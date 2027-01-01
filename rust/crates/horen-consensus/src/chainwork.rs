@@ -16,6 +16,11 @@ impl ChainWork {
         Self(U256::from(0u64))
     }
 
+    /// Decode a cumulative-work integer from its canonical big-endian form.
+    pub fn from_be_bytes(bytes: [u8; 32]) -> Self {
+        Self(U256::from_big_endian(&bytes))
+    }
+
     pub fn from_block_target(target: PowTarget) -> Result<Self, WorkError> {
         Ok(Self(block_work(target)?))
     }

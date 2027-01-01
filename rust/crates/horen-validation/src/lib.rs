@@ -10,7 +10,8 @@
 
 use blake3::Hasher;
 use horen_consensus::{
-    validate_header_hash, BlockHeader, HeaderContext, HeaderError, ProofOfWork,
+    validate_header_hash, BlockHeader, ChainWork, HeaderContext, HeaderError, ProofOfWork,
+    WorkError,
 };
 use horen_primitives::Hash32;
 use horen_protocol::{
@@ -168,6 +169,14 @@ impl<'a> BodyCursor<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StorageBuildError {
+    Body(BodyError),
+    ParentMismatch,
+    InvalidGenesisParent,
+    Work(WorkError),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BlockValidationError {
     Header(HeaderError),
     Body(BodyError),
@@ -195,13 +204,32 @@ impl ValidatedBlock {
         header: &BlockHeader,
         body: &BlockBody,
         parent: Option<Hash32>,
-        cumulative_work: [u8; 32],
-    ) -> Result<(BlockRecord, Vec<StateChange>), BodyError> {
-        let encoded_body = body.encode()?;
+        parent_cumulative_work: [u8; 32],
+    ) -> Result<(BlockRecord, Vec<StateChange>), StorageBuildError> {
+        let height = header.height().get();
+        if height == 0 {
+            if parent.is_some() || header.previous_block().as_bytes() != &[0; 32]
+                || parent_cumulative_work != [0; 32]
+            {
+                return Err(StorageBuildError::InvalidGenesisParent);
+            }
+        } else if parent != Some(header.previous_block()) || parent_cumulative_work == [0; 32] {
+            return Err(StorageBuildError::ParentMismatch);
+        }
+
+        let block_work = ChainWork::from_block_target(header.target())
+            .map_err(StorageBuildError::Work)?;
+        let parent_work = ChainWork::from_be_bytes(parent_cumulative_work);
+        let cumulative_work = parent_work
+            .checked_add(block_work)
+            .map_err(StorageBuildError::Work)?
+            .to_big_endian();
+
+        let encoded_body = body.encode().map_err(StorageBuildError::Body)?;
         let record = BlockRecord {
             hash: self.hash,
             parent,
-            height: header.height().get(),
+            height,
             cumulative_work,
             header: header.encode().to_vec(),
             body: encoded_body,
@@ -400,10 +428,11 @@ mod tests {
         let validated = validate_block(&header, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept).unwrap();
         assert_eq!(validated.state_changes.len(), 3);
         let (record, changes) = validated.into_storage_parts(
-            &header, &body, Some(Hash32::new([3; 32])), [2; 32],
+            &header, &body, Some(Hash32::new([3; 32])), [1; 32],
         ).unwrap();
         assert_eq!(record.hash, Hash32::new([0; 32]));
         assert_eq!(record.height, 5);
+        assert_eq!(record.cumulative_work, [2; 32]);
         assert_eq!(record.parent, Some(Hash32::new([3; 32])));
         assert_eq!(changes.len(), 3);
     }
