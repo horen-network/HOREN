@@ -1347,7 +1347,7 @@ mod tests {
 
     struct AlwaysAccept;
     impl ProofVerifier for AlwaysAccept {
-        fn verify(&self, _: &ShieldedTransaction) -> bool { true }
+        fn verify(&self, _: &ShieldedTransaction, _: Hash32) -> bool { true }
     }
 
     struct FixedPow;
@@ -1456,6 +1456,7 @@ mod tests {
             &tx(1, 2),
             NetworkId::new([4; 16]),
             BlockHeight::new(5),
+            parent.orchard_anchor(),
             &AlwaysAccept,
         ).unwrap();
         let header = header(&body, &resulting);
@@ -1924,7 +1925,7 @@ mod tests {
         let body = BlockBody::new_with_coinbase(coinbase, vec![transaction.clone()]).unwrap();
 
         let mut resulting = parent.clone();
-        resulting.apply_transaction(&transaction, network, BlockHeight::new(5), &AlwaysAccept).unwrap();
+        resulting.apply_transaction(&transaction, network, BlockHeight::new(5), parent.orchard_anchor(), &AlwaysAccept).unwrap();
         resulting.apply_issuance(Amount::from_units(100), monetary.maximum_supply).unwrap();
         resulting.apply_coinbase_outputs(&[Hash32::new([9; 32])]).unwrap();
         let block_header = header(&body, &resulting);
@@ -2248,7 +2249,7 @@ mod tests {
     #[test]
     fn invalid_proof_fails_without_mutating_parent_state() {
         struct Reject;
-        impl ProofVerifier for Reject { fn verify(&self, _: &ShieldedTransaction) -> bool { false } }
+        impl ProofVerifier for Reject { fn verify(&self, _: &ShieldedTransaction, _: Hash32) -> bool { false } }
         let parent = ChainState::default();
         let body = BlockBody::new(vec![tx(1, 2)]).unwrap();
         let mut resulting = parent.clone();
