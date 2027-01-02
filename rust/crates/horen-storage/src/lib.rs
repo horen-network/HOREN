@@ -624,7 +624,7 @@ mod tests {
     fn genesis_initialization_commits_block_state_and_indexes_together() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("chain.redb");
-        let genesis = block(41, None, 0, 1);
+        let genesis = block(41, None, 0, 0);
 
         {
             let store = ChainStore::open(&path).unwrap();
@@ -657,6 +657,16 @@ mod tests {
                 (b"monetary/issued".to_vec(), b"0".to_vec()),
             ]
         );
+    }
+
+    #[test]
+    fn deterministic_unmined_genesis_can_start_with_zero_cumulative_work() {
+        let dir = tempdir().unwrap();
+        let store = ChainStore::open(dir.path().join("chain.redb")).unwrap();
+        let genesis = block(61, None, 0, 0);
+        store.initialize_genesis(&genesis, &[]).unwrap();
+        assert_eq!(store.tip().unwrap().unwrap().cumulative_work, [0; 32]);
+        assert_eq!(store.canonical_hash(0).unwrap(), Some(genesis.hash));
     }
 
     #[test]
