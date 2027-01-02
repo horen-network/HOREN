@@ -92,7 +92,7 @@ impl NodeConfig {
         if header_bytes.len() != HEADER_ENCODED_LEN {
             bail!("genesis_header must contain exactly {HEADER_ENCODED_LEN} bytes");
         }
-        let header = BlockHeader::decode(&header_bytes)
+        let _header = BlockHeader::decode(&header_bytes)
             .map_err(|error| anyhow::anyhow!("invalid genesis header: {error:?}"))?;
 
         let body_bytes = hex::decode(&self.genesis_body)
