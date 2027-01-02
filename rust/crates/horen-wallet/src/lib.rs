@@ -190,6 +190,14 @@ pub struct DiscoveredPayment {
     pub memo: [u8; 512],
 }
 
+impl DiscoveredPayment {
+    /// Convert a scanned note to a candidate spend. The position must come
+    /// from the canonical output-commitment index, not the action index.
+    pub fn into_spendable(self, position: u64) -> SpendableNote {
+        SpendableNote { note: self.note, position }
+    }
+}
+
 impl core::fmt::Debug for DiscoveredPayment {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("DiscoveredPayment")
@@ -606,6 +614,29 @@ mod tests {
         let mnemonic = Mnemonic::from_entropy_in(Language::English, &[9u8; 32]).unwrap();
         let phrase = mnemonic.words().collect::<Vec<_>>().join(" ");
         assert_eq!(Wallet::restore_account(&phrase, "", 1 << 31).err(), Some(WalletError::InvalidAccount));
+    }
+
+    #[test]
+    fn encrypted_mnemonic_round_trips_and_rejects_wrong_password_or_tampering() {
+        let mnemonic = Mnemonic::from_entropy_in(Language::English, &[11u8; 32]).unwrap();
+        let phrase = mnemonic.words().collect::<Vec<_>>().join(" ");
+        let encrypted = EncryptedMnemonic::encrypt(&phrase, "strong local wallet password").unwrap();
+        assert_ne!(encrypted, phrase.as_bytes());
+        assert_eq!(
+            EncryptedMnemonic::decrypt(&encrypted, "strong local wallet password").unwrap(),
+            phrase
+        );
+        assert_eq!(
+            EncryptedMnemonic::decrypt(&encrypted, "incorrect password"),
+            Err(WalletStorageError::WrongPasswordOrCorrupt)
+        );
+        let mut tampered = encrypted;
+        let last = tampered.len() - 1;
+        tampered[last] ^= 1;
+        assert_eq!(
+            EncryptedMnemonic::decrypt(&tampered, "strong local wallet password"),
+            Err(WalletStorageError::WrongPasswordOrCorrupt)
+        );
     }
 
     #[test]
