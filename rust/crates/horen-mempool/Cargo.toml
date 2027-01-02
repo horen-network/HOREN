@@ -1,0 +1,15 @@
+[package]
+name = "horen-mempool"
+version = "0.1.0"
+description = "Bounded HOREN transaction admission and conflict-aware mempool"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+blake3 = "=1.8.9"
+horen-primitives = { path = "../horen-primitives" }
+horen-protocol = { path = "../horen-protocol" }
+
+[lints]
+workspace = true
