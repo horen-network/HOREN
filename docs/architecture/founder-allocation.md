@@ -1,104 +1,118 @@
 # Founder Allocation architecture
 
-**Status:** design proposal only. This document does not select or authorize any monetary parameter, genesis allocation, recipient key, or mainnet launch.
+**Status:** approved project-level economic direction; implementation and consensus activation remain pending.
 
-## 1. Purpose and invariants
+## 1. Approved founder allocation
+
+The founder has approved the following design:
+
+- Founder Allocation: **10% of HOREN's eventual hard maximum supply**.
+- Creation: exactly once in the reproducible Genesis transition.
+- Availability: **fully spendable from Genesis**.
+- Vesting: **none**. No cliff, timelock, gradual unlock, or vesting schedule applies.
+- Supply accounting: the allocation is included inside the same hard maximum supply. It is not minted on top of the cap.
+- Custody: the founder alone controls the private spending and recovery material. No developer, validator, company, guardian, or hosted service can seize or authorize access to the allocation.
+
+The maximum supply and atomic-unit amount are not yet fixed. The exact allocation amount therefore cannot be calculated or placed into the final Genesis descriptor yet. The 10% decision must be represented explicitly in the public economic specification; it must not be hidden or described as a different percentage.
+
+## 2. Purpose and invariants
 
 Founder Allocation is a one-time allocation of HOREN coins to the founder. It is part of the coin issuance rules, not company equity, an application balance, an exchange entry, or an administrator-controlled account.
 
 The implementation MUST preserve these invariants:
 
 1. Allocation can be created only by the network's reproducible genesis transition.
-2. The allocation amount is included in the same supply accounting as every other genesis and issuance component.
-3. No post-genesis privileged mint, edit, seizure, or unilateral unlock operation exists.
-4. Vesting is enforced by consensus-valid transaction proofs, not by wallet UI or RPC policy.
-5. Every node independently derives the same allocation and unlock validity from the same chain history.
-6. Reorganizations restore allocation-related state and maturity exactly as they restore all other consensus state.
-7. The founder's secret spending and viewing material never appears in source control, genesis files, CI logs, node configuration, or public release artifacts.
+2. Allocation equals exactly 10% of the approved hard maximum supply under a specified atomic-unit rounding rule.
+3. The allocation amount is included in the same supply accounting as every other genesis and issuance component.
+4. The full allocation is spendable from Genesis; no vesting or maturity rule is attached to it.
+5. No post-genesis privileged mint, edit, seizure, freeze, administrator recovery, or unilateral unlock operation exists.
+6. Every node independently derives the same Genesis allocation and total initial supply from the same approved network profile.
+7. Reorganizations restore allocation-related state exactly as they restore all other consensus state.
+8. The founder's secret spending and viewing material never appears in source control, genesis files, CI logs, node configuration, or public release artifacts.
 
-## 2. Genesis descriptor
+## 3. Genesis descriptor
 
 The eventual genesis specification should contain a versioned, canonical Founder Allocation descriptor. Its conceptual fields are:
 
 | Field | Meaning | Decision |
 |---|---|---|
 | Descriptor version | Canonical encoding and rule version | Not selected |
-| Allocation amount | Atomic-unit amount created at genesis | Not selected |
+| Allocation ratio | Fraction of the hard maximum supply | **10% approved** |
+| Allocation amount | Atomic-unit amount created at genesis | Derived after supply cap and rounding rule are fixed |
 | Recipient commitment | Commitment to the designated shielded recipient policy | Not generated |
-| Vesting policy commitment | Commitment to the gradual-unlock policy | Not selected |
+| Spend condition | Whether the allocation is immediately spendable | **Immediately spendable; no vesting** |
 | Issuance accounting tag | Links the allocation to the genesis supply audit | To be specified |
 
-These are conceptual fields, not a frozen wire format. The genesis encoding and its commitment must be designed together with HOREN's final transaction, note, and state-tree formats. Do not add a placeholder amount, percentage, ticker, or public founder address to the live consensus profile.
+These are conceptual fields, not a frozen wire format. The genesis encoding and its commitment must be designed together with HOREN's final transaction, note, and state-tree formats. Do not add a placeholder amount, ticker, or public founder address to the live consensus profile.
 
 The genesis builder must reject missing, duplicated, non-canonical, or internally inconsistent descriptors. Every node must verify the same genesis hash and total initial supply.
 
-## 3. Shielded ownership
+## 4. Shielded ownership
 
 The preferred target is one or more shielded notes controlled by the founder's public spending-key material. The chain should expose commitments and nullifiers rather than a named founder account or a public balance.
 
-The wallet holds the secret spending key, viewing material, and recovery material. Nodes and the repository never hold these secrets. The wallet must be able to reconstruct the founder's spendable and locked balance from the chain without relying on a hosted service.
+The wallet holds the secret spending key, viewing material, and recovery material. Nodes and the repository never hold these secrets. The wallet must be able to reconstruct the founder's spendable balance from the chain without relying on a hosted service.
 
 This is a target design, not a currently implemented feature. HOREN does not yet have the production note commitment tree, note encryption, wallet scanning, value-conservation proof, or audited shielded circuit required to realize it.
 
-## 4. Consensus-enforced gradual vesting
+## 5. Founder key recovery
 
-Vesting must be represented as a spend condition committed to by the original allocation. A transaction spending a locked note must prove, inside the production proof system, that the amount being spent is mature under the committed schedule.
+The approved product direction is owner-controlled recovery without external custodians, guardians, hosted recovery services, or a central administrator.
 
-The proof system must prevent:
-- spending before maturity;
-- splitting or re-wrapping locked value into notes with weaker restrictions;
-- creating change that loses the original lock condition;
-- replaying the same allocation or maturity proof;
-- using a different wallet implementation to bypass the restriction.
+The current design target is documented in [Founder Sovereign Recovery ADR Draft v0.1](founder-sovereign-recovery-adr-v0.1.md):
 
-Maturity should be derived from deterministic chain context (for example, branch-specific block height), never a local machine clock. The exact schedule family, start point, duration, cadence, and tranche rules remain undecided.
+- a cryptographically random 256-bit root entropy value;
+- a standard 24-word BIP-39 mnemonic as a human-readable recovery route;
+- a 2-of-3 SLIP-39 share set as a redundant physical recovery route;
+- all recovery shares remain under the founder's exclusive physical control;
+- the wallet password encrypts only the local wallet file and is not the root of ownership;
+- restoring the root entropy recreates the same wallet keys and allocation control.
 
-A wallet may display estimated future unlocks, but this display is informational only. Consensus validation is authoritative.
+The exact HOREN key derivation, curve formats, wallet fingerprint, and audited library choices must be fixed with the production shielded-wallet specification. Do not implement custom mnemonic or Shamir cryptography.
 
-## 5. Reorganizations and state recovery
+A hard limit remains: if the founder loses all recovery shares, forgets the mnemonic, and has no other copy of the root secret, access is cryptographically irrecoverable. HOREN must not pretend otherwise by adding a hidden administrator or identity-based backdoor.
 
-The allocation descriptor is immutable genesis data. Any derived vesting state must be reproducible from genesis and the candidate branch's note/state history.
+## 6. Reorganizations and state recovery
+
+The allocation descriptor is immutable genesis data. Any derived allocation state must be reproducible from genesis and the candidate branch's note/state history.
 
 A reorganization must:
-- detach all maturity and spend effects from the old branch;
+- detach all spend effects from the old branch;
 - restore the allocation's pre-spend note state;
 - apply the new branch's effects in ancestor-to-tip order;
-- recalculate maturity against the new branch context;
 - leave no stale cached spendable balance.
 
 Wallet caches are disposable and must be rebuildable from canonical chain data.
 
-## 6. Key safety
-
-The founder should use a dedicated HOREN wallet identity and fresh recipient keys. Private keys, seed phrases, recovery shares, and viewing secrets must be backed up offline under a separately reviewed recovery procedure.
-
-Founder Allocation must integrate with Self-Defending Money without creating a founder-only network administrator role. Any recovery mechanism must be cryptographically bound to the same policy commitment and must not silently weaken vesting.
-
 ## 7. Supply accounting
 
 The genesis supply audit must account for Founder Allocation exactly once. The audit must reconcile:
-- all genesis-created value;
+- all genesis-created value, including the 10% Founder Allocation;
 - subsequent block issuance;
 - transaction fees and any fee disposition;
 - burns, if the protocol eventually defines them;
 - any separately approved redistribution mechanism.
 
-Founder Allocation is not an additional supply bucket outside the monetary model. Its size must be calculated only after the total issuance and security-budget model is evaluated. No amount or percentage is approved by this document.
+Founder Allocation is not an additional supply bucket outside the monetary model. The exact amount must be derived from the approved hard cap and atomic-unit rounding rule. No post-genesis special issuance is permitted.
 
 ## 8. Required verification before activation
 
 Before any testnet activation with non-zero founder allocation, implement deterministic vectors for:
 - genesis descriptor encoding and hash reproduction;
+- exact 10% calculation under the final hard cap and rounding rule;
 - exact one-time issuance and total-supply reconciliation;
-- locked spend rejection before maturity;
-- valid spend at each maturity boundary;
-- split, merge, change, and re-wrapping attempts;
-- branch reorganization across a maturity boundary;
-- wallet rescan and recovery;
+- immediate spend validity from Genesis (no vesting boundary);
+- rejection of duplicate or over-cap allocation;
+- branch reorganization and wallet rescan;
+- mnemonic and SLIP-39 published test-vector compatibility;
+- restoration from every valid 2-of-3 share pair;
+- rejection of one-share, mixed-set, duplicate, and corrupted-share recovery attempts;
+- password reset without changing the root keys;
+- full offline wallet restoration and chain rescan;
 - malformed and adversarial proof rejection.
 
-Before mainnet, require independent cryptographic, consensus, wallet, and economic review. Founder Allocation must remain absent or explicitly zero in any network configuration until the owner separately approves the economic parameters and genesis.
+Before mainnet, require independent cryptographic, consensus, wallet, and economic review. Founder Allocation must remain absent or explicitly zero in any network configuration until the reproducible Genesis and production shielded proof system are ready.
 
 ## 9. Current implementation status
 
-The current HOREN repository has only a prototype transaction envelope and an in-memory nullifier/output-commitment state. It does not yet have the shielded proof system, authenticated note tree, wallet, reproducible genesis, issuance rules, or consensus vesting enforcement. Therefore this document is an architecture target, not a claim that Founder Allocation is implemented or safe to use.
+The current HOREN repository has only a prototype transaction envelope and an in-memory nullifier/output-commitment state. It does not yet have the production shielded proof system, authenticated note tree, wallet, wallet scanner, audited key derivation, reproducible genesis, or production issuance rules. The recovery ADR is a design target, not a claim that Founder Allocation or recovery is implemented or safe to use.
