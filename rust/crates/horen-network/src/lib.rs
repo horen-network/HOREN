@@ -446,6 +446,7 @@ pub struct HorenBehaviour {
 pub fn build_swarm(
     identity: libp2p::identity::Keypair,
     network_id: NetworkId,
+    genesis_hash: Hash32,
 ) -> Result<Swarm<HorenBehaviour>, Box<dyn std::error::Error + Send + Sync>> {
     let swarm = libp2p::SwarmBuilder::with_existing_identity(identity)
         .with_tokio()
@@ -484,13 +485,16 @@ pub fn build_swarm(
                 kad::store::MemoryStore::new(peer_id),
                 kad_config,
             );
+            let genesis_suffix: String = genesis_hash.as_bytes().iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
             let sync_protocol = StreamProtocol::try_from_owned(
-                format!("/horen/{network_suffix}/sync/1.0.0"),
+                format!("/horen/{network_suffix}/{genesis_suffix}/sync/1.0.0"),
             ).map_err(|error| std::io::Error::other(error.to_string()))?;
             let sync = request_response::Behaviour::with_codec(
                 HorenSyncCodec,
                 [(sync_protocol, request_response::ProtocolSupport::Full)],
-                request_response::Config::default(),
+                request_response::Config::default().with_max_concurrent_streams(16),
             );
             Ok(HorenBehaviour { gossip, identify, ping, discovery, sync })
         })?
