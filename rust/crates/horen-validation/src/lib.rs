@@ -143,9 +143,11 @@ impl BlockBody {
     }
 
     pub fn transaction_root(&self) -> Result<Hash32, BodyError> {
-        let mut level: Vec<[u8; 32]> = Vec::with_capacity(
-            self.transactions.len() + if self.coinbase.is_some() { 1 } else { 0 },
-        );
+        let leaf_count = self.transactions.len()
+            .checked_add(usize::from(self.coinbase.is_some()))
+            .ok_or(BodyError::TooManyTransactions)?;
+        let mut level: Vec<[u8; 32]> = Vec::with_capacity(leaf_count);
+
         if let Some(coinbase) = &self.coinbase {
             let bytes = coinbase.encode().map_err(BodyError::InvalidCoinbase)?;
             let mut hasher = Hasher::new();
@@ -161,25 +163,34 @@ impl BlockBody {
             level.push(*hasher.finalize().as_bytes());
         }
 
-        if level.is_empty() {
+        let tree_root = if level.is_empty() {
             let mut hasher = Hasher::new();
-            hasher.update(b"HOREN_TX_EMPTY_V1");
-            return Ok(Hash32::new(*hasher.finalize().as_bytes()));
-        }
-
-        while level.len() > 1 {
-            let mut next = Vec::with_capacity(level.len().div_ceil(2));
-            for pair in level.chunks(2) {
-                let right = pair.get(1).unwrap_or(&pair[0]);
-                let mut hasher = Hasher::new();
-                hasher.update(b"HOREN_TX_NODE_V1");
-                hasher.update(&pair[0]);
-                hasher.update(right);
-                next.push(*hasher.finalize().as_bytes());
+            hasher.update(b"HOREN_TX_EMPTY_V2");
+            *hasher.finalize().as_bytes()
+        } else {
+            while level.len() > 1 {
+                let mut next = Vec::with_capacity(level.len().div_ceil(2));
+                for pair in level.chunks(2) {
+                    let right = pair.get(1).unwrap_or(&pair[0]);
+                    let mut hasher = Hasher::new();
+                    hasher.update(b"HOREN_TX_NODE_V2");
+                    hasher.update(&pair[0]);
+                    hasher.update(right);
+                    next.push(*hasher.finalize().as_bytes());
+                }
+                level = next;
             }
-            level = next;
-        }
-        Ok(Hash32::new(level[0]))
+            level[0]
+        };
+
+        // Bind the number of leaves to the root. Without this wrapper,
+        // duplicate-last trees can give the same root for [A,B,C] and
+        // [A,B,C,C], creating a structural ambiguity.
+        let mut root = Hasher::new();
+        root.update(b"HOREN_TX_ROOT_V2");
+        root.update(&(leaf_count as u64).to_le_bytes());
+        root.update(&tree_root);
+        Ok(Hash32::new(*root.finalize().as_bytes()))
     }
 }
 
