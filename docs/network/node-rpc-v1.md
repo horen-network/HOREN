@@ -58,8 +58,8 @@ No RPC method accepts or returns mnemonics, spending keys or viewing keys.
 - No transaction lookup/history endpoint yet.
 - No per-token or per-IP RPC rate limiter; non-loopback use should remain behind
   a trusted network boundary even with bearer authentication.
-- IP-colocation scoring does not prove ASN/hosting-provider diversity and is
-  not a complete Eclipse defence.
+- Netgroup filtering and IP-colocation scoring do not prove ASN/hosting-provider
+  diversity and are not a complete Eclipse defence.
 - Block gossip is not admitted by this runtime; block sync still uses the
   validated request/response path.
 - Peer partition, packet-loss, restart and DB-corruption fault-injection suites
