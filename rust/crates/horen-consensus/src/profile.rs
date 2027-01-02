@@ -7,6 +7,7 @@
 //! not contain a founder recipient key or any network-specific Genesis ID.
 
 use horen_primitives::{Amount, BlockHeight};
+use crate::PowTarget;
 use crate::{MonetaryError, MonetaryParameters};
 
 pub const HOREN_PROFILE_VERSION: u16 = 1;
@@ -18,6 +19,13 @@ pub const HALVING_INTERVAL_BLOCKS: u64 = 1_051_200;
 pub const RANDOMX_KEY_EPOCH_BLOCKS: u64 = 2_048;
 pub const RANDOMX_KEY_DELAY_BLOCKS: u64 = 64;
 pub const MINING_ISSUANCE_TERMINAL_HEIGHT: u64 = 10_334_401;
+/// Initial target 2^240; expected work is floor(2^256 / (2^240 + 1)) = 65,535 hashes.
+pub const INITIAL_POW_TARGET: PowTarget = PowTarget::new([
+    0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+]);
 
 pub const MAXIMUM_SUPPLY: Amount =
     Amount::from_units(MAXIMUM_SUPPLY_HOREN * ATOMIC_UNITS_PER_HOREN);
@@ -59,6 +67,7 @@ mod tests {
         assert_eq!(FOUNDER_ALLOCATION.units(), 210_000_000_000_000);
         assert_eq!(MINING_BUDGET.units(), 1_890_000_000_000_000);
         assert_eq!(FOUNDER_ALLOCATION.units() * 10, MAXIMUM_SUPPLY.units());
+        assert_eq!(crate::ChainWork::from_block_target(INITIAL_POW_TARGET).unwrap().as_u256(), primitive_types::U256::from(65_535u64));
         assert!(founder_allocation_is_immediately_spendable());
         assert_eq!(HOREN_MONETARY_PARAMETERS.validate(), Ok(()));
     }
