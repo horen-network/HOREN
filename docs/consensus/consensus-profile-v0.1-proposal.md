@@ -108,7 +108,7 @@ The v0.1 code freezes these single-algorithm LWMA values:
 
 The values are now code constants. Deterministic independent vectors are still required for constant target, fast/slow blocks, solve-time clamps, timestamp regressions, MTP boundaries, integer rounding, target bounds, genesis-to-height-1 bootstrap, and competing branch histories.
 
-Cumulative work per mined block is `floor(2^256 / (target + 1))`, computed exactly with 256-bit integer arithmetic; cumulative work is the checked sum. Genesis contributes zero work. Equal-work forks do not trigger a reorganization; only strictly greater cumulative work wins.
+The initial target applies while fewer than 61 ancestry samples exist (the first 60 post-genesis blocks). Cumulative work per mined block is `floor(2^256 / (target + 1))`, computed exactly with 256-bit integer arithmetic; cumulative work is the checked sum. Genesis contributes zero work. Equal-work forks do not trigger a reorganization; only strictly greater cumulative work wins.
 
 ## 7. Transaction Root v2
 
@@ -132,7 +132,7 @@ The implemented structure is a deterministic Merkle-set commitment, not yet a fu
 
 ## 9. Shielded transaction verification boundary
 
-The current transaction envelope is bounded and canonical at the byte-encoding layer. It commits network, expiry, fee, nullifiers, output commitments and opaque proof bytes. It carries network ID, expiry height, fee, nullifiers, output commitments, and opaque proof bytes. Current state rejects duplicate nullifiers and duplicate output commitments.
+The current transaction envelope is bounded and canonical at the byte-encoding layer. It commits network ID, expiry height, fee, nullifiers, output commitments, and opaque proof bytes. Current state rejects duplicate nullifiers and duplicate output commitments.
 
 The repository also has a pinned Orchard/Ironwood verification adapter. That adapter is not yet a complete HOREN transaction system:
 - HOREN-specific canonical transaction parsing and bundle decoding are not wired end-to-end;
@@ -181,6 +181,6 @@ At this review:
 - no production Genesis ID can yet be stated because network-specific public inputs and the founder wallet commitment have not been generated;
 - existing code is a prototype foundation, not a public-testnet-ready consensus implementation.
 
-**Activation gate:** do not publish a production Genesis ID, mine public rewards, or invite external users until the profile is ratified, the genesis builder and full validation path are implemented, deterministic vectors pass on at least two independent implementations/platforms, production proof verifiers are wired fail-closed, and multi-node reorg/restart tests pass.
+**Activation gate:** do not publish a production Genesis ID, mine public rewards, or invite external users until the v0.1 profile and genesis inputs are independently reviewed, the founder coinbase proof and wallet path are production-ready, node runtime sync/validation is wired end-to-end, deterministic vectors pass on at least two independent implementations/platforms, production proof verifiers are wired fail-closed, and multi-node reorg/restart tests pass.
 
 This proposal makes the remaining engineering work explicit and prevents accidental activation of unreviewed consensus assumptions.
