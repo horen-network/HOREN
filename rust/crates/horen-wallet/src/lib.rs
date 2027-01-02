@@ -192,6 +192,7 @@ impl Wallet {
                 || header.group_threshold != 1
                 || header.group_count != 1
                 || header.member_threshold != 2
+                || header.member_index >= 3
         }) || headers[0].member_index == headers[1].member_index {
             return Err(WalletError::InvalidSlip39Shares);
         }
