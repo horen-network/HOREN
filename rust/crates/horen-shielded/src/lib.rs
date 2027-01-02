@@ -754,14 +754,12 @@ mod tests {
         let expected_root = orchard_tree_root(&frontier).unwrap();
         for (index, commitment) in commitments.iter().enumerate() {
             let witness = orchard_tree_witness(&commitments, index as u64).unwrap();
-            let leaf = Option::<MerkleHashOrchard>::from(MerkleHashOrchard::from_bytes(commitment.as_bytes())).unwrap();
-            let generic_path = incrementalmerkletree::MerklePath::<MerkleHashOrchard, ORCHARD_TREE_DEPTH>::from_parts(
-                witness_path_elems(&witness), Position::from(index as u64),
-            );
-            let _ = generic_path;
+            let leaf = Option::<orchard::note::ExtractedNoteCommitment>::from(
+                orchard::note::ExtractedNoteCommitment::from_bytes(commitment.as_bytes()),
+            ).unwrap();
             assert_eq!(witness.position(), index as u32);
+            assert_eq!(witness.root(leaf).to_bytes().as_slice(), expected_root.as_bytes());
             assert!(orchard_tree_witness(&commitments, commitments.len() as u64).is_err());
-            let _ = leaf;
         }
         assert_eq!(orchard_tree_root(&frontier).unwrap(), expected_root);
     }
