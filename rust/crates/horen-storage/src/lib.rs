@@ -325,6 +325,13 @@ impl ChainStore {
         }
         drop(read);
 
+        let genesis_blocks = blocks_by_hash.values()
+            .filter(|block| block.parent.is_none() && block.height == 0)
+            .count();
+        if !blocks_by_hash.is_empty() && genesis_blocks != 1 {
+            return Err(StorageError("database must contain exactly one Genesis block".into()));
+        }
+
         for (hash, block) in &blocks_by_hash {
             if !deltas_by_hash.contains_key(hash) {
                 return Err(StorageError("stored block has no state delta".into()));
@@ -355,10 +362,25 @@ impl ChainStore {
             if block.height != *height || block.parent != previous_hash {
                 return Err(StorageError("canonical ancestry does not match height index".into()));
             }
-            if *height > 0 && !undo_by_hash.contains_key(hash) {
-                return Err(StorageError("canonical block is missing its undo record".into()));
+            let delta = deltas_by_hash.get(hash)
+                .ok_or_else(|| StorageError("canonical delta missing".into()))?;
+            if *height > 0 {
+                let undo = undo_by_hash.get(hash)
+                    .ok_or_else(|| StorageError("canonical block is missing its undo record".into()))?;
+                let delta_keys: HashSet<&[u8]> = delta.iter().map(|change| change.key.as_slice()).collect();
+                let undo_keys: HashSet<&[u8]> = undo.iter().map(|change| change.key.as_slice()).collect();
+                if delta_keys != undo_keys {
+                    return Err(StorageError("canonical undo keys do not match its state delta".into()));
+                }
+                for change in undo {
+                    match (replayed_state.get(&change.key), &change.value) {
+                        (Some(current), Some(previous)) if current == previous => {}
+                        (None, None) => {}
+                        _ => return Err(StorageError("canonical undo record does not match pre-block state".into())),
+                    }
+                }
             }
-            for change in deltas_by_hash.get(hash).ok_or_else(|| StorageError("canonical delta missing".into()))? {
+            for change in delta {
                 match &change.value {
                     Some(value) => { replayed_state.insert(change.key.clone(), value.clone()); }
                     None => { replayed_state.remove(&change.key); }
@@ -372,7 +394,7 @@ impl ChainStore {
             (Some((zero, genesis)), Some((last_height, tip)), Some(meta_genesis), Some(meta_tip))
                 if *zero == 0 && *genesis == meta_genesis && *tip == meta_tip
                     && previous_hash == Some(meta_tip)
-                    && *last_height as usize + 1 == canonical_by_height.len() => {}
+                    && last_height.checked_add(1) == Some(canonical_by_height.len() as u64) => {}
             _ => return Err(StorageError("canonical indexes and chain metadata disagree".into())),
         }
 
