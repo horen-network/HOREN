@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, Result, bail};
-use horen_consensus::{deterministic_genesis_id, BlockHeader, GenesisDescriptorV2, HEADER_ENCODED_LEN};
+use horen_consensus::{BlockHeader, GenesisDescriptorV2, HEADER_ENCODED_LEN};
 use horen_network::{MAX_FRAME_PAYLOAD_BYTES, NetworkConfig};
-use horen_validation::{initialize_genesis_state_v2, BlockBody};
+use horen_validation::{build_genesis_v2, BlockBody, IronwoodConsensusVerifier};
 use horen_primitives::{Hash32, NetworkId};
 use libp2p::Multiaddr;
 use serde::Deserialize;
@@ -105,10 +105,9 @@ impl NodeConfig {
         if body.encode().map_err(|error| anyhow::anyhow!("cannot re-encode genesis body: {error:?}"))? != body_bytes {
             bail!("genesis_body is not in canonical encoding");
         }
-        // This checks the descriptor/header/body commitment and founder output
-        // binding. Cryptographic coinbase proof verification is performed by
-        // build_genesis_v2 before the genesis record may be initialized.
-        let founder_coinbase = body.coinbase().context("genesis body must contain the founder coinbase")?;
+        let founder_coinbase = body.coinbase()
+            .context("genesis body must contain the founder coinbase")?
+            .clone();
         if !body.transactions().is_empty() {
             bail!("genesis body cannot contain ordinary transactions");
         }
@@ -119,16 +118,19 @@ impl NodeConfig {
         {
             bail!("genesis founder coinbase does not match the v2 descriptor");
         }
-        let initial_state = initialize_genesis_state_v2(&genesis)
-            .map_err(|error| anyhow::anyhow!("cannot derive genesis state: {error:?}"))?;
-        let tx_root = body.transaction_root()
-            .map_err(|error| anyhow::anyhow!("cannot compute genesis transaction root: {error:?}"))?;
-        let state_root = initial_state.state_commitment();
-        let computed_genesis_id = deterministic_genesis_id(
-            &genesis, &header, &body_bytes, tx_root, state_root,
-        ).map_err(|error| anyhow::anyhow!("invalid deterministic genesis: {error:?}"))?;
-        if computed_genesis_id != Hash32::new(genesis_hash) {
-            bail!("configured genesis_hash does not match descriptor, header and body");
+
+        // Startup verifies the real Ironwood proof. A structurally valid but
+        // fake founder proof is never sufficient to initialize or join a chain.
+        let proof_verifier = IronwoodConsensusVerifier::new(&genesis)
+            .map_err(|error| anyhow::anyhow!("cannot initialize Ironwood verifier: {error:?}"))?;
+        let built_genesis = build_genesis_v2(&genesis, founder_coinbase, &proof_verifier)
+            .map_err(|error| anyhow::anyhow!("Genesis v2 cryptographic validation failed: {error:?}"))?;
+        if built_genesis.id != Hash32::new(genesis_hash)
+            || built_genesis.header.encode().as_slice() != header_bytes
+            || built_genesis.body.encode()
+                .map_err(|error| anyhow::anyhow!("cannot encode verified Genesis body: {error:?}"))? != body_bytes
+        {
+            bail!("configured genesis hash/header/body do not match the proof-verified deterministic Genesis v2");
         }
 
         let network = NetworkConfig::new(
