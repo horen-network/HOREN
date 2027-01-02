@@ -39,7 +39,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-"$BIN" --config "$CONFIG1" >"$LOG1" 2>&1 &
+HOREN_RPC_BIND=127.0.0.1:30337 "$BIN" --config "$CONFIG1" >"$LOG1" 2>&1 &
 PID1=$!
 listening=0
 for _ in $(seq 1 120); do
@@ -58,7 +58,7 @@ if [[ "$listening" -ne 1 ]]; then
   exit 1
 fi
 
-"$BIN" --config "$CONFIG2" >"$LOG2" 2>&1 &
+HOREN_RPC_BIND=127.0.0.1:30338 "$BIN" --config "$CONFIG2" >"$LOG2" 2>&1 &
 PID2=$!
 
 synced=0
