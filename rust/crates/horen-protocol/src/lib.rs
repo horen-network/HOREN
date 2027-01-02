@@ -513,11 +513,12 @@ impl ChainState {
         Ok(())
     }
 
-    /// Deterministic commitment to the prototype shielded state.
+    /// Deterministic Merkle commitment to the modeled consensus state.
     ///
-    /// This commits the currently modeled nullifier and output-commitment
-    /// sets and branch-local cumulative issuance. It is NOT a replacement for the future
-    /// authenticated note-tree/state commitment or a privacy proof.
+    /// The nullifier and output sets are independently sorted and committed
+    /// with domain-separated Merkle trees. Every tree root commits its item
+    /// count, including the empty tree, so duplicate-last padding cannot make
+    /// different set cardinalities share a root.
     pub fn state_commitment(&self) -> Hash32 {
         let mut nullifiers: Vec<[u8; 32]> = self
             .spent_nullifiers
@@ -532,16 +533,25 @@ impl ChainState {
         nullifiers.sort_unstable();
         outputs.sort_unstable();
 
+        let nullifier_root = merkle_set_root(
+            &nullifiers,
+            b"HOREN_NULLIFIER_LEAF_V1",
+            b"HOREN_NULLIFIER_NODE_V1",
+            b"HOREN_NULLIFIER_EMPTY_V1",
+            b"HOREN_NULLIFIER_ROOT_V1",
+        );
+        let output_root = merkle_set_root(
+            &outputs,
+            b"HOREN_OUTPUT_LEAF_V1",
+            b"HOREN_OUTPUT_NODE_V1",
+            b"HOREN_OUTPUT_EMPTY_V1",
+            b"HOREN_OUTPUT_ROOT_V1",
+        );
+
         let mut hasher = blake3::Hasher::new();
-        hasher.update(b"HOREN_STATE_COMMITMENT_V3");
-        hasher.update(&(nullifiers.len() as u64).to_le_bytes());
-        for item in nullifiers {
-            hasher.update(&item);
-        }
-        hasher.update(&(outputs.len() as u64).to_le_bytes());
-        for item in outputs {
-            hasher.update(&item);
-        }
+        hasher.update(b"HOREN_STATE_ROOT_V4");
+        hasher.update(&nullifier_root);
+        hasher.update(&output_root);
         hasher.update(&self.total_issued.units().to_le_bytes());
         Hash32::new(*hasher.finalize().as_bytes())
     }
@@ -663,6 +673,51 @@ pub enum ApplyError {
     FeeOverflow,
     InvalidProof,
     NoCoinbaseOutputs,
+}
+
+
+/// Build a deterministic, count-committing Merkle root for a sorted set of
+/// fixed-width values. Sorting is the caller's responsibility.
+fn merkle_set_root(
+    items: &[[u8; 32]],
+    leaf_domain: &[u8],
+    node_domain: &[u8],
+    empty_domain: &[u8],
+    root_domain: &[u8],
+) -> [u8; 32] {
+    let mut level = Vec::with_capacity(items.len());
+    for item in items {
+        let mut leaf = blake3::Hasher::new();
+        leaf.update(leaf_domain);
+        leaf.update(item);
+        level.push(*leaf.finalize().as_bytes());
+    }
+
+    let tree_root = if level.is_empty() {
+        let mut empty = blake3::Hasher::new();
+        empty.update(empty_domain);
+        *empty.finalize().as_bytes()
+    } else {
+        while level.len() > 1 {
+            let mut next = Vec::with_capacity(level.len().div_ceil(2));
+            for pair in level.chunks(2) {
+                let right = pair.get(1).unwrap_or(&pair[0]);
+                let mut node = blake3::Hasher::new();
+                node.update(node_domain);
+                node.update(&pair[0]);
+                node.update(right);
+                next.push(*node.finalize().as_bytes());
+            }
+            level = next;
+        }
+        level[0]
+    };
+
+    let mut root = blake3::Hasher::new();
+    root.update(root_domain);
+    root.update(&(items.len() as u64).to_le_bytes());
+    root.update(&tree_root);
+    *root.finalize().as_bytes()
 }
 
 #[cfg(test)]
