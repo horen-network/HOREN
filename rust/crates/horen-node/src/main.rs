@@ -402,7 +402,11 @@ async fn main() -> Result<()> {
     if args.init_config && args.create_local_testnet {
         bail!("--init-config and --create-local-testnet are mutually exclusive");
     }
-    if args.create_local_testnet {\n        create_local_testnet(&args.config)?;\n        return Ok(());\n    }\n    if args.init_config {
+    if args.create_local_testnet {
+        create_local_testnet(&args.config)?;
+        return Ok(());
+    }
+    if args.init_config {
         config::write_template(&args.config)?;
         println!(
             "Wrote {}. Fill in the network identity, proof-verified Genesis descriptor, header and body before starting horend.",
