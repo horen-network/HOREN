@@ -152,6 +152,18 @@ mod tests {
     }
 
     #[test]
+    fn codec_rejects_trailing_bytes_after_frame() {
+        futures::executor::block_on(async {
+            let mut bytes = (FRAME_HEADER_LEN as u32).to_le_bytes().to_vec();
+            bytes.extend_from_slice(&vec![0; FRAME_HEADER_LEN]);
+            bytes.push(1);
+            let mut input = Cursor::new(bytes);
+            let error = read_frame(&mut input).await.unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        });
+    }
+
+    #[test]
     fn codec_rejects_truncated_frame() {
         futures::executor::block_on(async {
             let mut bytes = (40u32).to_le_bytes().to_vec();
