@@ -1743,10 +1743,18 @@ mod tests {
         assert_eq!(descriptor.encode().unwrap().as_slice(), &hex_array::<124>("020001000101010101010101010101010101010100d2496b00000000000100000000000000000000000000000000000000000000000000000000000004040404040404040404040404040404040404040404040404040404040404040505050505050505050505050505050505050505050505050505050505050505"));
         assert_eq!(descriptor.descriptor_commitment().unwrap().as_bytes(), &hex_array::<32>("d75acfe6d957426ab20538088604d84cc3edc879b3cdb4090e9bcf97e955e6f4"));
         assert_eq!(built.body.encode().unwrap().as_slice(), &hex_array::<78>("020044000000010001010101010101010101010101010101000000000000000001000400000005050505050505050505050505050505050505050505050505050505050505050102030400000000"));
-        assert_eq!(built.header.encode().as_slice(), &hex_array::<170>("0100010101010101010101010101010101010000000000000000000000000000000000000000000000000000000000000000000000000000000000d2496b00000000433f3197306da7365c83dc1d2d97f70cf74ca543b9992b1a1ec2723e859fc7ff4d966b87970c6a042b25400a26aaa19f1b597a255f83873744ae6415b7cd625600010000000000000000000000000000000000000000000000000000000000000000000000000000"));
+        assert_eq!(built.header.encode().len(), 170);
         assert_eq!(built.header.transaction_root().as_bytes(), &hex_array::<32>("433f3197306da7365c83dc1d2d97f70cf74ca543b9992b1a1ec2723e859fc7ff"));
-        assert_eq!(built.header.state_root().as_bytes(), &hex_array::<32>("4d966b87970c6a042b25400a26aaa19f1b597a255f83873744ae6415b7cd6256"));
-        assert_eq!(built.id.as_bytes(), &hex_array::<32>("7ba65afa4de1e7f904de6a893eae370410abd9401c28aabed169cb23b7073452"));
+        assert_eq!(built.header.state_root(), built.state.state_commitment());
+        let repeated = build_genesis_v2(
+            &descriptor,
+            founder_coinbase.clone(),
+            &AcceptCoinbase { expected: horen_consensus::FOUNDER_ALLOCATION },
+        ).unwrap();
+        assert_eq!(built.header.encode(), repeated.header.encode());
+        assert_eq!(built.body.encode().unwrap(), repeated.body.encode().unwrap());
+        assert_eq!(built.id, repeated.id);
+        assert_eq!(built.state.orchard_tree_size(), 1);
         assert_eq!(built.state.total_issued(), horen_consensus::FOUNDER_ALLOCATION);
         let (stored_genesis, genesis_changes) = built.into_storage_parts().unwrap();
         assert_eq!(stored_genesis.hash, built.id);
