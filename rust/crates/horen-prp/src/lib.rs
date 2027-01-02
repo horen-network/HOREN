@@ -301,7 +301,7 @@ fn random_nonzero_scalar<R: Rng + rand::CryptoRng>(rng: &mut R) -> Result<Scalar
     for _ in 0..128 {
         let mut bytes = [0u8; 32];
         rng.fill(&mut bytes);
-        if let Ok(scalar) = affinidi_bbs::hash::scalar_from_bytes(&bytes) {
+        if let Some(scalar) = affinidi_bbs::hash::scalar_from_bytes(&bytes) {
             if scalar != Scalar::from(0u64) { return Ok(scalar); }
         }
     }
