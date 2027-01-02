@@ -899,7 +899,11 @@ pub fn derive_header_context_v2(
                 cursor = parent;
             }
             None => {
+                let configured_genesis = store.canonical_hash(0)
+                    .map_err(|_| ContextDerivationError::Storage)?
+                    .ok_or(ContextDerivationError::WrongGenesis)?;
                 if cursor.height != 0
+                    || cursor.hash != configured_genesis
                     || decoded.timestamp() != genesis.timestamp()
                     || decoded.target() != genesis.initial_target()
                     || cursor.cumulative_work != [0; 32]
