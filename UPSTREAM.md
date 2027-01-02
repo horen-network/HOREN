@@ -1,3 +1,83 @@
+# Upstream source provenance
+
+## Bitcoin Core source snapshot
+
+- Upstream repository: https://github.com/bitcoin/bitcoin
+- Imported branch label: `master`; the import is a source-tree snapshot and does not retain the upstream Git history.
+- Reconstructed upstream revision for the comparison documented in this repository: `bc8779d0269c3da882cbc0da8910e1eac7d98080`.
+- **Important:** this revision was reconstructed from upstream commit history. The original import process did not record an immutable upstream revision in machine-readable provenance. It must not be represented as independently proven importer metadata.
+- HOREN initial import commit: `fd36508db2c303c59394d68288f2cbb7acc5ef89e6f6002e774f6b6279160348`.
+- HOREN source-file restoration commit: `f42fb0300ef7d453c28b34b75e9088efc82cb07f861b6d6ff37be88836cb41ea`.
+- HOREN Git object IDs are 64 hexadecimal characters; upstream Bitcoin Core commit IDs above are 40 hexadecimal characters. They belong to different repositories and must not be conflated.
+- Finalized tree comparison: 3,320 upstream entries and 3,387 HOREN entries; zero upstream paths were missing; HOREN contained 67 additional paths (54 files and 13 directories).
+- Four same-path files had different byte lengths: `.github/workflows/ci.yml`, `CONTRIBUTING.md`, `README.md`, and `SECURITY.md`.
+- The initial import tree had 3,299 entries and was missing 12 upstream blob files; later restoration commits brought the finalized path set to completeness.
+- **Verification limitation:** path-set completeness is not byte-for-byte content identity. A full per-file cryptographic content comparison against the pinned upstream revision has not yet been completed. The differing files also require a documented patch review.
+- Preserve all upstream copyright notices and applicable license terms. The root [COPYING](COPYING) file does not replace per-component license review.
+
+## License and attribution status
+
+The root project carries MIT terms, but the imported tree contains separately licensed components and notices. Known license-bearing files include:
+
+- `COPYING`
+- `contrib/debian/copyright`
+- `contrib/macdeploy/LICENSE`
+- `src/crc32c/LICENSE`
+- `src/crypto/ctaes/COPYING`
+- `src/ipc/libmultiprocess/COPYING`
+- `src/leveldb/LICENSE`
+- `src/minisketch/LICENSE`
+- `src/secp256k1/COPYING`
+
+This is an initial inventory, not a complete SBOM or legal compatibility conclusion. Before distributing binaries, generate a per-file and transitive-dependency license inventory, retain notices, and review obligations for every bundled component.
+
+## Local workflow patch
+
+The upstream `.github/workflows/ci.yml` is retained with its original Bitcoin Core copyright and MIT notice. HOREN narrows its triggers to source/build/test inputs so documentation-only protocol work does not queue the full multi-platform C++ build matrix. The dedicated `HOREN specification checks` workflow handles manifest, validator, and specification regression tests. Revisit the path filters when HOREN-specific C++ directories are added.
+
+## Future third-party code policy
+
+Before copying/adapting code, record the immutable upstream commit, exact files, cryptographic hashes, license, modifications, security review, and rationale. Preserve copyright/license notices. Research targets only (not approved for code import): Monero https://github.com/monero-project/monero ; Zcash https://github.com/zcash/zcash ; Orchard https://github.com/zcash/orchard ; Halo 2 https://github.com/zcash/halo2 ; Elements https://github.com/ElementsProject/elements ; drand https://github.com/drand/drand .
+
+Do not assume these projects' cryptography, consensus, code, or licenses are directly interoperable.
+
+
+## Additional architecture research (2027-01)
+
+The following projects were reviewed as architectural references for the current P2P and node-integration work. This is not a code-import record; no source files from these repositories were copied in the P2P frame-codec update.
+
+- **ZcashFoundation/Zebra** — independent Rust full-node architecture; staged structural, semantic and contextual validation, persistent finalized state, and competing-chain handling. Reference: https://github.com/ZcashFoundation/zebra and https://zebra.zfnd.org/next/
+- **tari-project/tari** — modular base-node, consensus, P2P, wallet and miner decomposition; RandomX and node service architecture. Reference: https://github.com/tari-project/tari and https://rfc.tari.com/RFC-0111_BaseNodeArchitecture
+- **monero-project/monero** — mature production PoW chain, RandomX integration, peer protocol and wallet/network privacy threat surfaces. Reference: https://github.com/monero-project/monero. Treat as architectural research unless a future file-level license and provenance review approves reuse.
+- **libp2p/rust-libp2p** — transport security, authenticated peer identity, stream multiplexing, peer discovery and request/response building blocks. Candidate released crate version reviewed: 0.57.1; MIT. Reference: https://github.com/libp2p/rust-libp2p
+- **zcash/halo2 and zcash/orchard** — mature shielded proof-system and transaction-construction references. They are not drop-in HOREN circuits; adapting them would require a separate protocol, circuit, key, parameter, audit, and license decision. References: https://github.com/zcash/halo2 and https://github.com/zcash/orchard
+
+The HOREN P2P wire envelope is an original implementation in this repository. Its transport integration should use libp2p rather than hand-rolling encryption, peer authentication, NAT traversal, or multiplexing. Any future import must pin immutable upstream revisions, retain all notices, and document exact modified files.
+
+
+## Node runtime integration (2027-01-02)
+
+- **rust-libp2p 0.57.1** (MIT): HOREN uses the released libp2p API for Ed25519 identity protobuf persistence, authenticated Noise/Yamux TCP, QUIC, Tokio Swarm polling, Identify, Ping, Kademlia and signed Gossipsub. The P2P runtime follows the official rust-libp2p ping example and Kademlia Identify-address integration guidance. No third-party Rust source was copied; HOREN calls the published crate API. The exact crate version is pinned in `rust/crates/horen-network/Cargo.toml` and `rust/crates/horen-node/Cargo.toml`.
+  - References: https://github.com/libp2p/rust-libp2p/tree/v0.57.1 ; https://libp2p.github.io/rust-libp2p/libp2p/kad/index.html
+  - License: MIT (upstream repository).
+- **Bitcoin Core P2P developer guide** (MIT documentation/project): the existing HOREN message model and later sync design use request/data separation and network-aware peer communication as architectural references. This NR-1/NR-2 implementation does not copy Bitcoin wire messages or consensus logic.
+  - Reference: https://developer.bitcoin.org/devguide/p2p_network.html
+- **Paradigm Reth** (Apache-2.0 OR MIT): used as a modularity reference only; no source imported into this runtime.
+  - Reference: https://github.com/paradigmxyz/reth
+
+No upstream source file was copied into the HOREN node runtime in this change. Third-party dependencies remain subject to a future generated SBOM and transitive license inventory before binary distribution.
+
+
+## Request/response and chain-sync research (2027-01-02)
+
+The NR-3 sync transport and serving path were designed after reviewing these independent projects and their current documentation. These are architecture references, not source imports:
+
+- **libp2p/rust-libp2p 0.57.1** — MIT. The released request-response behaviour provides negotiated per-request substreams, a pluggable bounded codec, explicit request/response events, and response channels. HOREN uses the pinned libp2p request-response API and a small original length-delimited codec around HOREN's existing canonical frame format; it does not use CBOR/JSON as the consensus wire format. References: https://github.com/libp2p/rust-libp2p/tree/v0.57.1 ; https://docs.rs/libp2p-request-response/0.29.0/ ; https://libp2p.github.io/rust-libp2p/libp2p/request_response/index.html
+- **Bitcoin Core P2P developer guide** — MIT project/documentation. The headers-first model separates header discovery/partial header checks from parallel block-body retrieval, rather than trusting a single peer's block stream. HOREN adopts the separation as a design reference only; it does not copy Bitcoin message encodings, limits, consensus rules, or checkpoints. Reference: https://developer.bitcoin.org/devguide/p2p_network.html
+- **ParityTech Substrate / Polkadot SDK sc_network** — the client/network components are GPL-3.0-or-later WITH Classpath-exception-2.0; Substrate primitives and utilities are separately Apache-2.0. Documentation reviewed as an architecture reference only. Its chain-scoped /sync/2 request-response protocol separates block requests/responses from transaction notifications and gossip. The docs explicitly describe the networking API as unstable; HOREN does not import Substrate source or SCALE message definitions. Reference: https://paritytech.github.io/substrate/master/sc_network/index.html
+- **Paradigm Reth** — Apache-2.0 OR MIT. Reviewed as a modular execution/networking architecture reference; no code imported for NR-3. Reference: https://github.com/paradigmxyz/reth
+
+NR-3 implementation boundary: the node sends a bounded initial header-locator request on peer connection and can serve canonical headers and canonical stored blocks from ChainStore. Responses are decoded structurally but are not accepted into chain state. Header ancestry/RandomX validation, block download scheduling, body/transaction/state validation, atomic insertion/reorganization, and genesis bootstrap remain subsequent work. The custom substream codec rejects lengths outside the HOREN frame bound before allocating the payload buffer, rejects trailing bytes, and caps concurrent sync streams at 16. The sync protocol name includes both network ID and configured genesis hash. No third-party source files were copied.
 
 
 ## Genesis construction and database-bootstrap research (2027-01-02)
