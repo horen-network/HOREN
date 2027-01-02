@@ -25,6 +25,7 @@ The following values have now been selected and frozen as the HOREN v0.1 code pr
 | Founder allocation | 2,100,000 HOREN | Exactly 10% of cap; issued once at genesis, immediately spendable |
 | Mining budget | 18,900,000 HOREN | Remaining 90% |
 | Initial block subsidy | 9 HOREN | Geometric schedule sized against mining budget |
+| Initial PoW target | 2^240 (big-endian target bytes `0001` followed by 30 zero bytes) | 65,535 expected hashes per block; LWMA adjusts after the initial window |
 | Halving interval | 1,051,200 blocks | Approximately four years at 120 seconds |
 | Reward schedule | floor(initial subsidy / 2^epoch) in atomic units | Deterministic integer arithmetic |
 | Fees | Paid from existing transaction value to miner | Fees are not new issuance |
@@ -84,7 +85,7 @@ Existing code contains:
 - candidate-branch-relative key resolution;
 - genesis bootstrap-key path for early heights.
 
-The v0.1 profile freezes a 2,048-block key epoch and 64-block delay in `horen-consensus::profile`, consumed by `horen-pow`:
+The initial target is fixed at 2^240, corresponding to 65,535 expected hashes per block. The v0.1 profile freezes a 2,048-block key epoch and 64-block delay in `horen-consensus::profile`, consumed by `horen-pow`:
 - Heights 1–63 use the network-specific 32-byte bootstrap key from the Genesis descriptor.
 - At height h ≥ 64, the key source height is `floor((h - 64) / 2048) * 2048`.
 - The key is the 32-byte block ID at that height on the candidate branch (the deterministic Genesis ID for source height zero). Missing ancestry is a hard validation error.
