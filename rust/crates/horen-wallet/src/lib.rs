@@ -72,6 +72,7 @@ pub enum WalletError {
     InvalidCheckpoint,
     CheckpointTooLarge,
     WrongGenesis,
+    CommitmentSequenceMismatch,
 }
 
 impl Wallet {
@@ -171,6 +172,43 @@ impl Wallet {
         let outputs = decrypt_ironwood_outputs(canonical_bundle, &keys)
             .map_err(|_| WalletError::ShieldedScanFailed)?;
         Ok(outputs.into_iter().map(|output| self.discovered_payment(output)).collect())
+    }
+
+    /// Scan all shielded bundles in one already consensus-validated block,
+    /// verify that their ordered output commitments exactly equal the block's
+    /// canonical commitment list, then attach the block to the wallet journal.
+    /// Returned note positions are global Orchard tree positions.
+    pub fn scan_canonical_block(
+        &self,
+        tracker: &mut WalletChainTracker,
+        parent: Hash32,
+        block_hash: Hash32,
+        height: u64,
+        canonical_bundles: &[Vec<u8>],
+        canonical_commitments: &[Hash32],
+    ) -> Result<Vec<SpendableNote>, WalletError> {
+        let mut derived_commitments = Vec::new();
+        let mut discovered = Vec::new();
+        for bundle_bytes in canonical_bundles {
+            let bundle = decode_ironwood_bundle(bundle_bytes)
+                .map_err(|_| WalletError::ShieldedScanFailed)?;
+            let (_, outputs) = bundle_public_effects(&bundle);
+            let block_offset = derived_commitments.len() as u64;
+            for payment in self.scan_ironwood_bundle(bundle_bytes)? {
+                let position = block_offset.checked_add(payment.action_index as u64)
+                    .ok_or(WalletError::CommitmentLimitExceeded)?;
+                if payment.action_index >= outputs.len() {
+                    return Err(WalletError::CommitmentSequenceMismatch);
+                }
+                discovered.push(payment.into_spendable(position));
+            }
+            derived_commitments.extend(outputs);
+        }
+        if derived_commitments != canonical_commitments {
+            return Err(WalletError::CommitmentSequenceMismatch);
+        }
+        tracker.attach_block(parent, block_hash, height, canonical_commitments)?;
+        Ok(discovered)
     }
 
     fn discovered_payment(&self, output: DecryptedOutput) -> DiscoveredPayment {
