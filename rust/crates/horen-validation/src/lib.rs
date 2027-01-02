@@ -456,6 +456,29 @@ pub struct GenesisBlockV2 {
     pub state_changes: Vec<StateChange>,
 }
 
+impl GenesisBlockV2 {
+    /// Convert the fully built genesis transition into the storage record
+    /// accepted by ChainStore::initialize_genesis. The deterministic anchor
+    /// contributes zero cumulative work; the first RandomX block adds work.
+    pub fn into_storage_parts(
+        &self,
+    ) -> Result<(BlockRecord, Vec<StateChange>), GenesisBuildV2Error> {
+        let header = self.header.encode().to_vec();
+        let body = self.body.encode().map_err(GenesisBuildV2Error::Body)?;
+        Ok((
+            BlockRecord {
+                hash: self.id,
+                parent: None,
+                height: 0,
+                cumulative_work: [0; 32],
+                header,
+                body,
+            },
+            self.state_changes.clone(),
+        ))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GenesisBuildV2Error {
     Descriptor(GenesisDescriptorV2Error),
