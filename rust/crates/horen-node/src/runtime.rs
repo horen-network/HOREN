@@ -167,7 +167,9 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                         info!(%address, "listening");
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
-                        let remote_address = endpoint.get_remote_address().to_string();
+                        let remote_multiaddr = endpoint.get_remote_address().clone();
+                        let remote_address = remote_multiaddr.to_string();
+                        swarm.behaviour_mut().discovery.add_address(&peer_id, remote_multiaddr);
                         connected_bootstrap.insert(remote_address.clone());
                         peer_addresses.insert(peer_id.clone(), remote_address);
                         info!(%peer_id, ?endpoint, "peer connection established");
@@ -184,6 +186,9 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                         if num_established == 0 {
                             if let Some(address) = peer_addresses.remove(&peer_id) {
                                 connected_bootstrap.remove(&address);
+                                if let Ok(multiaddr) = address.parse() {
+                                    swarm.behaviour_mut().discovery.remove_address(&peer_id, &multiaddr);
+                                }
                             }
                             peers_requested.remove(&peer_id);
                             pending_headers.remove(&peer_id);

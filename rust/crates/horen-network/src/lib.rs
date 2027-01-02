@@ -464,7 +464,7 @@ pub fn build_swarm(
                 .max_transmit_size(MAX_FRAME_PAYLOAD_BYTES + FRAME_HEADER_LEN)
                 .build()
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
-            let gossip = gossipsub::Behaviour::new(
+            let mut gossip = gossipsub::Behaviour::new(
                 gossipsub::MessageAuthenticity::Signed(key.clone()),
                 gossip_config,
             )
@@ -472,6 +472,18 @@ pub fn build_swarm(
             let network_suffix: String = network_id.as_bytes().iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect();
+            let block_topic = gossipsub::IdentTopic::new(format!("horen/{network_suffix}/blocks/v1"));
+            let transaction_topic = gossipsub::IdentTopic::new(format!("horen/{network_suffix}/transactions/v1"));
+            let mut score_params = gossipsub::PeerScoreParams::default();
+            // Penalize peer concentration while allowing a small number of
+            // independently operated nodes behind the same NAT.
+            score_params.ip_colocation_factor_threshold = 4.0;
+            gossip.with_peer_score(score_params, gossipsub::PeerScoreThresholds::default())
+                .map_err(|error| std::io::Error::other(error))?;
+            gossip.set_topic_params(block_topic, gossipsub::TopicScoreParams::default())
+                .map_err(|error| std::io::Error::other(error))?;
+            gossip.set_topic_params(transaction_topic, gossipsub::TopicScoreParams::default())
+                .map_err(|error| std::io::Error::other(error))?;
             let identify = identify::Behaviour::new(identify::Config::new(
                 format!("/horen/{network_suffix}/1.0.0"),
                 key.public(),
@@ -480,7 +492,12 @@ pub fn build_swarm(
             let kad_protocol = StreamProtocol::try_from_owned(
                 format!("/horen/{network_suffix}/kad/1.0.0"),
             ).map_err(|error| std::io::Error::other(error.to_string()))?;
-            let kad_config = kad::Config::new(kad_protocol);
+            let mut kad_config = kad::Config::new(kad_protocol);
+            // Do not admit arbitrary advertised peer IDs into the routing
+            // table. Runtime explicitly adds addresses only after an
+            // authenticated connection has been established.
+            kad_config.set_kbucket_inserts(kad::BucketInserts::Manual);
+            kad_config.set_query_timeout(std::time::Duration::from_secs(10));
             let discovery = kad::Behaviour::with_config(
                 peer_id,
                 kad::store::MemoryStore::new(peer_id),
