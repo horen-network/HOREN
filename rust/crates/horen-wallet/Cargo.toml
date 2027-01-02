@@ -15,6 +15,7 @@ horen-primitives = { path = "../horen-primitives" }
 horen-shielded = { path = "../horen-shielded" }
 orchard = { version = "=0.17.0", default-features = false, features = ["std", "zeroize"] }
 rand = "=0.10.2"
+slip39-core = "=0.1.5"
 zeroize = "=1.8.2"
 
 [lints]
