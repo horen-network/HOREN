@@ -67,7 +67,6 @@ impl NodeConfig {
             .with_context(|| format!("cannot read config {}", path.display()))?;
         let config: Self = toml::from_str(&raw)
             .with_context(|| format!("invalid TOML in {}", path.display()))?;
-        config.validate()?;
         Ok(config)
     }
 
