@@ -135,6 +135,9 @@ pub fn deterministic_genesis_id(
     if header.height() != BlockHeight::new(0) {
         return Err(GenesisDescriptorV2Error::InvalidGenesisHeight);
     }
+    if header.nonce() != 0 {
+        return Err(GenesisDescriptorV2Error::InvalidGenesisNonce);
+    }
     if header.previous_block().as_bytes() != &[0u8; 32] {
         return Err(GenesisDescriptorV2Error::InvalidGenesisParent);
     }
