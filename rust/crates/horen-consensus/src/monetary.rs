@@ -2,11 +2,12 @@
 
 //! Parameterized monetary arithmetic for HOREN.
 //!
-//! This module deliberately defines no network constants. It provides
-//! deterministic integer calculations for a hard supply cap, miner-only
-//! post-genesis subsidy, and height-based founder vesting. A node must still
-//! integrate these results into canonical genesis, coinbase, shielded-proof,
-//! storage, and reorganization validation before the rules are consensus-live.
+//! This module provides deterministic integer arithmetic for hard-cap
+//! issuance and miner-only post-genesis subsidy. The v0.1 network constants
+//! live in profile.rs. FounderVestingSchedule/founder_vested_amount and the
+//! v1 GenesisDescriptor vesting fields are legacy-only compatibility code;
+//! GenesisDescriptorV2 has no vesting state and is the only descriptor accepted
+//! by the v0.1 node configuration.
 
 use horen_primitives::{Amount, BlockHeight};
 use primitive_types::U256;
@@ -107,8 +108,8 @@ pub const fn maximum_coinbase_claim(
     }
 }
 
-/// Height-based founder vesting parameters. The vesting curve is linear in
-/// block height after vesting_start; no local wall clock is consulted.
+/// Legacy v1 height-based founder vesting parameters. Not used by HOREN v0.1.
+/// The vesting curve is linear in block height after vesting_start; no local wall clock is consulted.
 /// cliff_height prevents any amount from becoming spendable before the cliff.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FounderVestingSchedule {
@@ -129,7 +130,8 @@ impl FounderVestingSchedule {
     }
 }
 
-/// Calculate the amount of a genesis founder allocation vested at height.
+/// Legacy v1 helper: calculate the amount of a founder allocation vested at height.
+/// HOREN v0.1 founder allocation is immediately spendable and does not call this.
 ///
 /// The multiplication uses U256 intermediates, so a valid u128 amount times
 /// a u64 height interval cannot overflow. This is only the arithmetic
