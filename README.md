@@ -66,7 +66,7 @@ See [Consensus Profile v0.1](docs/consensus/consensus-profile-v0.1-proposal.md) 
 | `rust/crates/horen-storage` | Experimental persistent block index, atomic genesis initialization primitive, state journal, undo records, and work-based reorg |
 | `rust/crates/horen-network` | Bounded P2P codecs and experimental libp2p transport builder |
 | `rust/crates/horen-node` | Node process, persistent identity, validated block sync, local testnet generation, and canonical-chain verification |
-| `rust/` | Independent Rust workspace; not yet a full validating node |
+| `rust/` | Independent experimental validating-node workspace; build and runtime tests not yet verified |
 | `tools/horen_spec/`, `tests/horen_spec/` | Manifest validator and regression tests |
 
 ## Validate the current specification
