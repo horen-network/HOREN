@@ -2,9 +2,9 @@
 
 //! Experimental transaction/state boundary.
 //!
-//! This crate deliberately contains no cryptographic implementation. A
-//! production node must use a reviewed verifier for authorization and
-//! value-conservation proofs before accepting a transaction.
+//! This crate defines the canonical shielded transaction envelope and
+//! branch-local nullifier, Orchard note-tree, and issuance state. The reviewed
+//! Ironwood proof verifier is supplied by the horen-shielded adapter.
 
 use std::collections::HashSet;
 
@@ -419,15 +419,18 @@ pub trait CoinbaseProofVerifier {
 /// Integration boundary for a reviewed HOREN proof verifier. A permissive
 /// verifier is suitable only for unit tests, never for a node.
 pub trait ProofVerifier {
-    fn verify(&self, transaction: &ShieldedTransaction) -> bool;
+    fn verify(&self, transaction: &ShieldedTransaction, expected_anchor: Hash32) -> bool;
 }
 
 /// Minimal in-memory state for replay and double-spend checks.
 /// Persistent storage and authenticated state roots are not implemented.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChainState {
     spent_nullifiers: HashSet<Hash32>,
     output_commitments: HashSet<Hash32>,
+    orchard_frontier: Vec<u8>,
+    orchard_root: Hash32,
+    orchard_tree_size: u64,
     /// Cumulative newly issued units on this exact candidate branch.
     /// Fees are excluded because they are transfers, not new issuance.
     total_issued: Amount,
@@ -438,9 +441,30 @@ pub enum StateDecodeError {
     InvalidKey,
     InvalidValue,
     DuplicateEntry,
+    InvalidOrchardFrontier,
+}
+
+impl Default for ChainState {
+    fn default() -> Self {
+        let orchard_frontier = horen_shielded::empty_orchard_frontier();
+        let orchard_root = horen_shielded::orchard_tree_root(&orchard_frontier)
+            .expect("the canonical empty Orchard frontier is valid");
+        Self {
+            spent_nullifiers: HashSet::new(),
+            output_commitments: HashSet::new(),
+            orchard_frontier,
+            orchard_root,
+            orchard_tree_size: 0,
+            total_issued: Amount::ZERO,
+        }
+    }
 }
 
 impl ChainState {
+    pub const fn orchard_anchor(&self) -> Hash32 { self.orchard_root }
+
+    pub const fn orchard_tree_size(&self) -> u64 { self.orchard_tree_size }
+
     /// Rebuild the modeled consensus state from the canonical storage schema.
     /// Unknown keys and malformed values fail closed; absent issuance metadata
     /// is interpreted as zero for an empty genesis state.
@@ -452,6 +476,7 @@ impl ChainState {
         let mut seen_nullifiers = HashSet::new();
         let mut seen_outputs = HashSet::new();
         let mut issuance_seen = false;
+        let mut orchard_frontier_seen = false;
 
         for (key, value) in entries {
             match key.as_slice() {
@@ -481,6 +506,17 @@ impl ChainState {
                         .map_err(|_| StateDecodeError::InvalidValue)?;
                     state.total_issued = Amount::from_units(u128::from_le_bytes(bytes));
                     issuance_seen = true;
+                }
+                [0x05] => {
+                    if orchard_frontier_seen {
+                        return Err(StateDecodeError::DuplicateEntry);
+                    }
+                    state.orchard_root = horen_shielded::orchard_tree_root(&value)
+                        .map_err(|_| StateDecodeError::InvalidOrchardFrontier)?;
+                    state.orchard_tree_size = horen_shielded::orchard_tree_size(&value)
+                        .map_err(|_| StateDecodeError::InvalidOrchardFrontier)?;
+                    state.orchard_frontier = value;
+                    orchard_frontier_seen = true;
                 }
                 _ => return Err(StateDecodeError::InvalidKey),
             }
@@ -551,9 +587,11 @@ impl ChainState {
         );
 
         let mut hasher = blake3::Hasher::new();
-        hasher.update(b"HOREN_STATE_ROOT_V4");
+        hasher.update(b"HOREN_STATE_ROOT_V5");
         hasher.update(&nullifier_root);
         hasher.update(&output_root);
+        hasher.update(self.orchard_root.as_bytes());
+        hasher.update(&self.orchard_tree_size.to_le_bytes());
         hasher.update(&self.total_issued.units().to_le_bytes());
         Hash32::new(*hasher.finalize().as_bytes())
     }
@@ -565,7 +603,7 @@ impl ChainState {
     /// This is an internal prototype schema.
     pub fn storage_entries(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
         let mut entries = Vec::with_capacity(
-            self.spent_nullifiers.len() + self.output_commitments.len() + 2,
+            self.spent_nullifiers.len() + self.output_commitments.len() + 3,
         );
         for item in &self.spent_nullifiers {
             let mut key = Vec::with_capacity(33);
@@ -580,6 +618,7 @@ impl ChainState {
             entries.push((key, vec![1]));
         }
         entries.push((vec![0x04], self.total_issued.units().to_le_bytes().to_vec()));
+        entries.push((vec![0x05], self.orchard_frontier.clone()));
         entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         entries
     }
@@ -608,7 +647,17 @@ impl ChainState {
         }) {
             return Err(ApplyError::DuplicateOutput);
         }
+        let frontier = horen_shielded::append_orchard_commitments(
+            &self.orchard_frontier, output_commitments,
+        ).map_err(|_| ApplyError::InvalidProof)?;
+        let root = horen_shielded::orchard_tree_root(&frontier)
+            .map_err(|_| ApplyError::InvalidProof)?;
+        let size = horen_shielded::orchard_tree_size(&frontier)
+            .map_err(|_| ApplyError::InvalidProof)?;
         self.output_commitments.extend(output_commitments.iter().copied());
+        self.orchard_frontier = frontier;
+        self.orchard_root = root;
+        self.orchard_tree_size = size;
         Ok(())
     }
 
@@ -619,6 +668,7 @@ impl ChainState {
         transaction: &ShieldedTransaction,
         expected_network: NetworkId,
         current_height: BlockHeight,
+        expected_anchor: Hash32,
         verifier: &V,
     ) -> Result<(), ApplyError> {
         transaction
@@ -646,14 +696,25 @@ impl ChainState {
             return Err(ApplyError::DuplicateOutput);
         }
 
-        if !verifier.verify(transaction) {
+        if !verifier.verify(transaction, expected_anchor) {
             return Err(ApplyError::InvalidProof);
         }
+
+        let frontier = horen_shielded::append_orchard_commitments(
+            &self.orchard_frontier, &transaction.output_commitments,
+        ).map_err(|_| ApplyError::InvalidProof)?;
+        let root = horen_shielded::orchard_tree_root(&frontier)
+            .map_err(|_| ApplyError::InvalidProof)?;
+        let size = horen_shielded::orchard_tree_size(&frontier)
+            .map_err(|_| ApplyError::InvalidProof)?;
 
         self.spent_nullifiers
             .extend(transaction.nullifiers.iter().copied());
         self.output_commitments
             .extend(transaction.output_commitments.iter().copied());
+        self.orchard_frontier = frontier;
+        self.orchard_root = root;
+        self.orchard_tree_size = size;
 
         Ok(())
     }
