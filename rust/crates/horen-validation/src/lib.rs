@@ -1415,6 +1415,11 @@ mod tests {
         )
     }
 
+    fn hex_array<const N: usize>(value: &str) -> [u8; N] {
+        let bytes = hex::decode(value).unwrap();
+        bytes.try_into().unwrap()
+    }
+
     #[test]
     fn v2_branch_acceptance_validates_reward_and_atomically_activates_working_block() {
         let directory = tempfile::tempdir().unwrap();
@@ -1531,6 +1536,9 @@ mod tests {
 
         assert_eq!(built.header.height(), BlockHeight::new(0));
         assert_eq!(built.header.nonce(), 0);
+        assert_eq!(built.header.transaction_root().as_bytes(), &hex_array::<32>("433f3197306da7365c83dc1d2d97f70cf74ca543b9992b1a1ec2723e859fc7ff"));
+        assert_eq!(built.header.state_root().as_bytes(), &hex_array::<32>("4d966b87970c6a042b25400a26aaa19f1b597a255f83873744ae6415b7cd6256"));
+        assert_eq!(built.id.as_bytes(), &hex_array::<32>("d91e8f1f3949cd718d83e3ed9749965a043dae522a3e43b4d6762e3607a89a12"));
         assert_eq!(built.state.total_issued(), horen_consensus::FOUNDER_ALLOCATION);
         let (stored_genesis, genesis_changes) = built.into_storage_parts().unwrap();
         assert_eq!(stored_genesis.hash, built.id);
