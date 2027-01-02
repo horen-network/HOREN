@@ -4,8 +4,8 @@ This crate adds the first executable HOREN process, `horend`, and the supervised
 
 ## Current scope
 
-- Explicit TOML configuration for network ID, magic, genesis hash, protocol version, data directory, listeners and bootstrap peers.
-- Fail-closed validation of network identifiers, canonical GenesisDescriptor bytes, descriptor/network-ID consistency and multiaddresses; no invented network or genesis constants.
+- Explicit TOML configuration for network ID, magic, Genesis ID, the canonical 124-byte GenesisDescriptorV2, the 170-byte Genesis header and canonical Genesis body, protocol version, data directory, listeners and bootstrap peers.
+- Fail-closed verification of descriptor/network identity, deterministic Genesis ID, header/body consistency, the founder coinbase commitment and its real Ironwood proof; synthetic proof fixtures are rejected.
 - Persistent Ed25519 libp2p peer identity stored as protobuf in the data directory.
 - Atomic first-write installation, owner-only permissions on Unix, corruption/symlink refusal, and stable PeerId across restarts.
 - Authenticated TCP/Noise/Yamux and QUIC transports from the existing `horen-network` crate.
@@ -14,26 +14,41 @@ This crate adds the first executable HOREN process, `horend`, and the supervised
 - Bounded frame decoding of gossip announcements; received messages are logged as untrusted and are not treated as validated chain data.
 - Network-scoped libp2p request/response substreams whose protocol name includes both network ID and genesis hash, using a length-bounded HOREN frame codec and a 16-stream concurrency cap.
 - Persistent `chain.redb` database opened by the node; startup refuses a non-empty local chain whose canonical genesis differs from the configured genesis hash.
-- Initial `GetHeaders` locator request to each newly connected peer; the node can serve bounded canonical header batches and canonical block bodies from its local validated store.
+- Bounded headers-first synchronization: validate candidate headers with branch-derived RandomX keys, request matching block bodies, run full block/Orchard coinbase proof/state-root/issuance validation, persist validated blocks and activate strictly greater-work branches.
+- Offline `--verify-chain` command rechecks the canonical chain, Genesis state, RandomX, difficulty, shielded proofs, branch state and cumulative work.
 - Explicit rejection of malformed, unsupported, unknown, and non-canonical block requests.
 - Ctrl-C shutdown.
 
-## Build and first run
+## Build and local two-node testnet
 
-From the repository's `rust/` directory:
+From the repository root, run:
 
 ```sh
-cargo run -p horen-node -- --init-config
-# Edit horen.toml: supply the approved network_id (16 bytes hex),
-# magic (4 bytes hex), genesis_hash (32 bytes hex), the canonical
-# GenesisDescriptor::encode() bytes as hex, and protocol_version.
-cargo run -p horen-node -- --config horen.toml
+bash scripts/run-local-testnet.sh ./horen-local-testnet.toml
 ```
 
-The generated template intentionally leaves consensus/network identifiers blank. HOREN has not yet finalized a deployable genesis descriptor; the node refuses to invent one.
+The script builds `horen-node`, creates a disposable network if the configs do not exist, starts two independent loopback nodes, waits for node 2 to synchronize the first RandomX block, stops both nodes, and runs full `--verify-chain` validation on node 2.
+
+To generate the two configs and databases without starting the processes:
+
+```sh
+cargo run --manifest-path rust/Cargo.toml -p horen-node -- \
+  --create-local-testnet --config ./horen-local-testnet.toml
+```
+
+The generator creates a real Orchard founder coinbase proof, a local-only founder key, and a real RandomX-mined height-one block. The founder key is stored under node 1's data directory with Unix mode 0600. It is disposable testnet material; never reuse it for a public network or real funds.
+
+For an already initialized node database, full offline verification is available with:
+
+```sh
+cargo run --manifest-path rust/Cargo.toml -p horen-node -- \
+  --config ./horen-local-testnet-node2.toml --verify-chain
+```
+
+The JSON Genesis vector in `docs/consensus/vectors/v0.1/genesis-v2.json` contains a deliberately synthetic proof and is not accepted by the node.
 
 ## Security and implementation boundary
 
 The identity file contains a private node key. Protect and back up the data directory; do not commit it, upload it, or share it. The key is not encrypted at rest; filesystem permissions are the protection in this stage.
 
-The current runtime now has request/response transport, requests header batches from connected peers, and serves canonical headers and blocks already present in its local database. It does **not** yet validate downloaded headers against parent ancestry and RandomX, schedule/download missing blocks, validate block bodies against consensus state, insert received blocks, perform reorg-aware synchronization, or bootstrap a canonical genesis. Therefore this is sync plumbing and serving support, not completed chain synchronization. Mempool, RPC, and consensus validation of incoming gossip are also not implemented. Gossipsub remains an announcement/relay channel only. No public testnet or production-readiness claim follows from this executable alone.
+The runtime now validates and stores downloaded canonical blocks and can activate a higher-work branch. The local script exercises one block transfer and then reopens node 2's database for full verification, but it has not been executed in this environment because cargo/rustc are unavailable. Do not claim a successful build, proof test or multi-process sync until it has been run on a supported Rust toolchain. Peer scoring, explicit request retries/timeouts, mempool, RPC, a complete wallet, long-term witness management and public-network operations remain incomplete. Gossipsub remains an untrusted announcement/relay channel only. No public testnet or production-readiness claim follows from this executable alone.
