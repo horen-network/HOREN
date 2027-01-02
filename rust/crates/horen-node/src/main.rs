@@ -43,9 +43,17 @@ struct Args {
     #[arg(long, default_value = "horen.toml")]
     config: PathBuf,
 
-    /// Write a configuration template and exit. Consensus/network values must be supplied explicitly.
+    /// Write a configuration template and exit.
     #[arg(long)]
     init_config: bool,
+
+    /// Generate a real-proof, two-node loopback testnet and mine its first blocks.
+    #[arg(long)]
+    create_local_testnet: bool,
+
+    /// Fully revalidate the configured local canonical chain and its shielded proofs.
+    #[arg(long)]
+    verify_chain: bool,
 }
 
 fn create_local_testnet(config_path: &Path) -> Result<()> {
@@ -399,8 +407,11 @@ async fn main() -> Result<()> {
         .try_init();
 
     let args = Args::parse();
-    if args.init_config && args.create_local_testnet {
+    if args.init_config && (args.create_local_testnet || args.verify_chain) {
         bail!("--init-config and --create-local-testnet are mutually exclusive");
+    }
+    if args.create_local_testnet && args.verify_chain {
+        bail!("--create-local-testnet and --verify-chain are mutually exclusive");
     }
     if args.create_local_testnet {
         create_local_testnet(&args.config)?;
@@ -416,5 +427,9 @@ async fn main() -> Result<()> {
     }
 
     let config = config::NodeConfig::load(&args.config)?;
+    if args.verify_chain {
+        runtime::verify_chain(config)?;
+        return Ok(());
+    }
     runtime::run(config).await
 }
