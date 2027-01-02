@@ -27,7 +27,7 @@ From the repository root, run:
 bash scripts/run-local-testnet.sh ./horen-local-testnet.toml
 ```
 
-The script builds `horen-node`, creates a disposable network if the configs do not exist, starts two independent loopback nodes, waits for node 2 to synchronize the first RandomX block, stops both nodes, and runs full `--verify-chain` validation on node 2.
+The script builds `horen-node`, creates a disposable network if the configs do not exist, starts two independent loopback nodes, waits for node 2 to synchronize both RandomX blocks, including the shielded transfer, stops both nodes, and runs full `--verify-chain` validation on node 2.
 
 To generate the two configs and databases without starting the processes:
 
@@ -36,7 +36,7 @@ cargo run --manifest-path rust/Cargo.toml -p horen-node -- \
   --create-local-testnet --config ./horen-local-testnet.toml
 ```
 
-The generator creates a real Orchard founder coinbase proof, a local-only founder key, and a real RandomX-mined height-one block. The founder key is stored under node 1's data directory with Unix mode 0600. It is disposable testnet material; never reuse it for a public network or real funds.
+The generator creates a real Orchard founder coinbase proof, a local-only founder key, and two real RandomX-mined blocks; height two contains a shielded transfer. The founder key is stored under node 1's data directory with Unix mode 0600. It is disposable testnet material; never reuse it for a public network or real funds.
 
 For an already initialized node database, full offline verification is available with:
 
@@ -51,4 +51,4 @@ The JSON Genesis vector in `docs/consensus/vectors/v0.1/genesis-v2.json` contain
 
 The identity file contains a private node key. Protect and back up the data directory; do not commit it, upload it, or share it. The key is not encrypted at rest; filesystem permissions are the protection in this stage.
 
-The runtime now validates and stores downloaded canonical blocks and can activate a higher-work branch. The local script exercises one block transfer and then reopens node 2's database for full verification, but it has not been executed in this environment because cargo/rustc are unavailable. Do not claim a successful build, proof test or multi-process sync until it has been run on a supported Rust toolchain. Peer scoring, explicit request retries/timeouts, mempool, RPC, a complete wallet, long-term witness management and public-network operations remain incomplete. Gossipsub remains an untrusted announcement/relay channel only. No public testnet or production-readiness claim follows from this executable alone.
+The runtime now validates and stores downloaded canonical blocks and can activate a higher-work branch. The local script exercises two block transfers, including one shielded transaction and then reopens node 2's database for full verification, but it has not been executed in this environment because cargo/rustc are unavailable. Do not claim a successful build, proof test or multi-process sync until it has been run on a supported Rust toolchain. Peer scoring, explicit request retries/timeouts, mempool, RPC, a complete wallet, long-term witness management and public-network operations remain incomplete. Gossipsub remains an untrusted announcement/relay channel only. No public testnet or production-readiness claim follows from this executable alone.
