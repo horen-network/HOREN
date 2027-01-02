@@ -6,7 +6,7 @@ use horen_network::{MAX_FRAME_PAYLOAD_BYTES, NetworkConfig};
 use horen_validation::{build_genesis_v2, BlockBody, IronwoodConsensusVerifier};
 use horen_primitives::{Hash32, NetworkId};
 use libp2p::Multiaddr;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs,
@@ -38,7 +38,7 @@ listen_on = [
 bootstrap_peers = []
 "#;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct NodeConfig {
     pub network_id: String,
     pub magic: String,
