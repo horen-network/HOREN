@@ -280,5 +280,8 @@ mod tests {
         let mut unknown = bytes;
         unknown[0] = 9;
         assert_eq!(GenesisDescriptorV2::decode(&unknown), Err(GenesisDescriptorV2Error::UnsupportedVersion));
+        let mut unknown_profile = bytes;
+        unknown_profile[2] = 9;
+        assert_eq!(GenesisDescriptorV2::decode(&unknown_profile), Err(GenesisDescriptorV2Error::UnsupportedProfileVersion));
     }
 }
