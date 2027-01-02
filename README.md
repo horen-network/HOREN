@@ -18,7 +18,13 @@ Funds should be protected by owner-defined spending limits, additional authoriza
 
 ### Monetary policy and Founder Allocation
 
-The approved direction is a hard-capped supply, with post-genesis block subsidy paid only to miners. A one-time Founder Allocation may be created at genesis and must be included in the same supply cap and gradually unlocked under consensus-enforced vesting. Exact numerical parameters remain unapproved.
+The approved project direction is a hard-capped supply, with post-genesis block subsidy paid only to miners. The founder has approved a one-time allocation of **10% of the eventual hard maximum supply**, created at Genesis and **fully spendable from Genesis with no vesting**. This allocation is inside—not in addition to—the same hard supply cap. The exact maximum supply, atomic-unit amount, and Genesis recipient commitment remain unresolved; the allocation is not implemented or activated.
+
+### Founder Sovereign Recovery
+
+The approved product direction is owner-controlled wallet recovery without guardians, custodians, hosted recovery services, or a central administrator. The current design draft proposes a 24-word BIP-39 recovery mnemonic and a 2-of-3 SLIP-39 backup set, with all shares remaining under the founder's exclusive physical control. The local wallet password only encrypts the wallet file; it is not the root of ownership. See [Founder Sovereign Recovery ADR Draft v0.1](docs/architecture/founder-sovereign-recovery-adr-v0.1.md).
+
+Cryptographic recovery has a hard limit: if every recovery share is lost, the mnemonic is forgotten, and no copy of the root secret remains, access is irrecoverable. HOREN will not add a hidden administrator or identity-based backdoor to pretend otherwise.
 
 ### Particle Redistribution Protocol (PRP)
 
@@ -26,15 +32,20 @@ The approved direction is a voluntary monthly redistribution of existing HOREN t
 
 ## Current engineering status
 
-The experimental Rust workspace includes RandomX verification primitives, a candidate LWMA difficulty function, cumulative-work arithmetic, redb-backed persistence with atomic branch state transitions, contextual block validation, and bounded P2P frame/handshake and payload codecs. The network crate includes an experimental libp2p swarm builder with authenticated TCP/QUIC transport, signed gossip, Identify, Ping, and Kademlia discovery.
+The experimental Rust workspace includes RandomX verification primitives, a candidate LWMA difficulty function, cumulative-work arithmetic, redb-backed persistence with atomic branch state transitions and genesis initialization primitives, contextual block validation, and bounded P2P frame/handshake and payload codecs. The node crate now contains a persistent peer identity, an experimental libp2p runtime, and a request/response path that can request headers and serve already-stored canonical headers/blocks.
 
-This is not yet a complete validating node: persistent peer identity, a running node service, request scheduling, block/transaction synchronization, mempool, operational RPC, and end-to-end multi-node testing remain incomplete. The Rust workspace has not yet been verified by a working Rust toolchain in the current development environment.
+This is not yet a complete validating node: incoming headers and blocks are not accepted into chain state, and full download scheduling, block-body validation, reorganization-aware synchronization, mempool, operational RPC, and end-to-end multi-node testing remain incomplete. The Rust workspace has not yet been verified by a working Rust toolchain in the current development environment.
 
-The production shielded proof system, wallet and scanning, authenticated note tree, reproducible genesis, final monetary constants, consensus-enforced founder vesting, anonymous credential system, PRP, and complete Self-Defending Money enforcement are not implemented.
+The production shielded proof system, authenticated note tree, wallet and scanner, audited key derivation, Founder Recovery, reproducible Genesis Block, final monetary constants, anonymous credential system, PRP, and complete Self-Defending Money enforcement are not implemented.
 
 ## Monetary and PRP specification
 
 See [Monetary and PRP Profile v1](docs/architecture/monetary-prp-profile-v1.md) for approved economic direction, invariants, unresolved parameters, open-source research references, and activation gates. Earlier example values are not frozen consensus constants.
+
+## Founder Allocation and recovery specifications
+
+- [Founder Allocation architecture](docs/architecture/founder-allocation.md)
+- [Founder Sovereign Recovery ADR Draft v0.1](docs/architecture/founder-sovereign-recovery-adr-v0.1.md)
 
 ## Repository guide
 
@@ -43,6 +54,8 @@ See [Monetary and PRP Profile v1](docs/architecture/monetary-prp-profile-v1.md) 
 | `spec/` | Machine-readable draft manifest, schema, and future test-vector requirements |
 | `docs/architecture/` | Protocol architecture, subsystem boundaries, and design constraints |
 | `docs/architecture/monetary-prp-profile-v1.md` | Authoritative approved monetary and PRP design direction |
+| `docs/architecture/founder-allocation.md` | Approved 10% immediate Founder Allocation direction and implementation requirements |
+| `docs/architecture/founder-sovereign-recovery-adr-v0.1.md` | Owner-controlled recovery design and threat model |
 | `docs/security/adversarial-test-catalog.md` | Adversarial test families and release blockers |
 | `docs/development/workstream-plan-v1.md` | Engineering workstreams, dependencies, and acceptance gates |
 | `docs/research/evidence-register.md` | Research evidence and source-reuse requirements |
@@ -51,8 +64,9 @@ See [Monetary and PRP Profile v1](docs/architecture/monetary-prp-profile-v1.md) 
 | `src/`, `test/`, `depends/` | Legacy Bitcoin Core-derived source and build foundation; not an HOREN protocol node |
 | `rust/crates/horen-pow` | Pinned upstream RandomX verifier and delayed branch-relative key schedule |
 | `rust/crates/horen-storage` | Experimental persistent block index, atomic genesis initialization primitive, state journal, undo records, and work-based reorg |
-| `rust/crates/horen-network` | Bounded P2P codecs and experimental libp2p transport builder; no complete sync engine |
-| `rust/` | Independent Rust workspace; not yet a full node |
+| `rust/crates/horen-network` | Bounded P2P codecs and experimental libp2p transport builder |
+| `rust/crates/horen-node` | Experimental node process, persistent peer identity, libp2p runtime, and partial request/response sync |
+| `rust/` | Independent Rust workspace; not yet a full validating node |
 | `tools/horen_spec/`, `tests/horen_spec/` | Manifest validator and regression tests |
 
 ## Validate the current specification
@@ -69,7 +83,6 @@ A passing result verifies only the manifest's structural and safety invariants. 
 ## Licensing and source provenance
 
 This repository contains third-party source components. Their original copyright and license notices must remain intact. See [COPYING](COPYING) and [UPSTREAM.md](UPSTREAM.md) for the source provenance and licensing record.
-
 
 ## Genesis construction status
 
