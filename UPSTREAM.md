@@ -53,3 +53,16 @@ The following projects were reviewed as architectural references for the current
 - **zcash/halo2 and zcash/orchard** — mature shielded proof-system and transaction-construction references. They are not drop-in HOREN circuits; adapting them would require a separate protocol, circuit, key, parameter, audit, and license decision. References: https://github.com/zcash/halo2 and https://github.com/zcash/orchard
 
 The HOREN P2P wire envelope is an original implementation in this repository. Its transport integration should use libp2p rather than hand-rolling encryption, peer authentication, NAT traversal, or multiplexing. Any future import must pin immutable upstream revisions, retain all notices, and document exact modified files.
+
+
+## Node runtime integration (2027-01-02)
+
+- **rust-libp2p 0.57.1** (MIT): HOREN uses the released libp2p API for Ed25519 identity protobuf persistence, authenticated Noise/Yamux TCP, QUIC, Tokio Swarm polling, Identify, Ping, Kademlia and signed Gossipsub. The P2P runtime follows the official rust-libp2p ping example and Kademlia Identify-address integration guidance. No third-party Rust source was copied; HOREN calls the published crate API. The exact crate version is pinned in `rust/crates/horen-network/Cargo.toml` and `rust/crates/horen-node/Cargo.toml`.
+  - References: https://github.com/libp2p/rust-libp2p/tree/v0.57.1 ; https://libp2p.github.io/rust-libp2p/libp2p/kad/index.html
+  - License: MIT (upstream repository).
+- **Bitcoin Core P2P developer guide** (MIT documentation/project): the existing HOREN message model and later sync design use request/data separation and network-aware peer communication as architectural references. This NR-1/NR-2 implementation does not copy Bitcoin wire messages or consensus logic.
+  - Reference: https://developer.bitcoin.org/devguide/p2p_network.html
+- **Paradigm Reth** (Apache-2.0 OR MIT): used as a modularity reference only; no source imported into this runtime.
+  - Reference: https://github.com/paradigmxyz/reth
+
+No upstream source file was copied into the HOREN node runtime in this change. Third-party dependencies remain subject to a future generated SBOM and transitive license inventory before binary distribution.

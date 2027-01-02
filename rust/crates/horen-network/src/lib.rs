@@ -3,9 +3,9 @@
 //! Canonical, bounded HOREN peer-to-peer wire framing.
 //!
 //! This crate defines bounded message framing, canonical payload codecs,
-//! network/genesis handshake, and a libp2p transport behaviour foundation.
-//! It does not yet implement a persistent node runtime, peer scoring, or
-//! complete block synchronization.
+//! network/genesis handshake, and the authenticated libp2p behaviour used by
+//! the HOREN node runtime. Block synchronization and consensus processing are
+//! intentionally separate runtime stages.
 
 use horen_primitives::{Hash32, NetworkId};
 
@@ -423,7 +423,7 @@ mod tests {
 
 use libp2p::{
     gossipsub, identify, kad, noise, ping, tcp, yamux,
-    swarm::{NetworkBehaviour, Swarm},
+    swarm::{NetworkBehaviour, StreamProtocol, Swarm},
 };
 
 /// Combined peer behaviour. Every incoming application frame remains
@@ -441,6 +441,7 @@ pub struct HorenBehaviour {
 /// poll the returned Swarm; this function does not start a node task.
 pub fn build_swarm(
     identity: libp2p::identity::Keypair,
+    network_id: NetworkId,
 ) -> Result<Swarm<HorenBehaviour>, Box<dyn std::error::Error + Send + Sync>> {
     let swarm = libp2p::SwarmBuilder::with_existing_identity(identity)
         .with_tokio()
@@ -462,14 +463,22 @@ pub fn build_swarm(
                 gossip_config,
             )
             .map_err(|error| std::io::Error::other(error.to_string()))?;
+            let network_suffix: String = network_id.as_bytes().iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
             let identify = identify::Behaviour::new(identify::Config::new(
-                "/horen/1.0.0".to_owned(),
+                format!("/horen/{network_suffix}/1.0.0"),
                 key.public(),
             ));
             let ping = ping::Behaviour::default();
-            let discovery = kad::Behaviour::new(
+            let kad_protocol = StreamProtocol::try_from_owned(
+                format!("/horen/{network_suffix}/kad/1.0.0"),
+            ).map_err(|error| std::io::Error::other(error.to_string()))?;
+            let kad_config = kad::Config::new(kad_protocol);
+            let discovery = kad::Behaviour::with_config(
                 peer_id,
                 kad::store::MemoryStore::new(peer_id),
+                kad_config,
             );
             Ok(HorenBehaviour { gossip, identify, ping, discovery })
         })?
