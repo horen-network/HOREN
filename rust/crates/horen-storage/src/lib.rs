@@ -11,7 +11,7 @@
 
 use horen_primitives::Hash32;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 const BLOCKS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("blocks_v1");
@@ -229,119 +229,29 @@ impl ChainStore {
     /// consensus verifier; callers still validate block consensus separately.
     pub fn audit_storage_integrity(&self) -> Result<StorageAudit, StorageError> {
         let read = self.db.begin_read().map_err(fail)?;
-        let mut blocks_by_hash = HashMap::<Hash32, BlockRecord>::new();
-        {
-            let table = read.open_table(BLOCKS).map_err(fail)?;
-            for entry in table.iter().map_err(fail)? {
-                let (key, value) = entry.map_err(fail)?;
-                let hash: [u8; 32] = key.value().try_into()
-                    .map_err(|_| StorageError("stored block key is not 32 bytes".into()))?;
-                let hash = Hash32::new(hash);
-                let block = decode_block(value.value(), hash)?;
-                if blocks_by_hash.insert(hash, block).is_some() {
-                    return Err(StorageError("duplicate stored block hash".into()));
-                }
-            }
-        }
+        let blocks = read.open_table(BLOCKS).map_err(fail)?;
+        let deltas = read.open_table(DELTAS).map_err(fail)?;
+        let undo = read.open_table(UNDO).map_err(fail)?;
+        let canonical = read.open_table(CANONICAL).map_err(fail)?;
+        let state = read.open_table(STATE).map_err(fail)?;
+        let meta = read.open_table(META).map_err(fail)?;
 
-        let mut deltas_by_hash = HashMap::<Hash32, Vec<StateChange>>::new();
-        {
-            let table = read.open_table(DELTAS).map_err(fail)?;
-            for entry in table.iter().map_err(fail)? {
-                let (key, value) = entry.map_err(fail)?;
-                let hash: [u8; 32] = key.value().try_into()
-                    .map_err(|_| StorageError("stored delta key is not 32 bytes".into()))?;
-                let hash = Hash32::new(hash);
-                if !blocks_by_hash.contains_key(&hash) {
-                    return Err(StorageError("state delta references an unknown block".into()));
-                }
-                let changes = decode_changes(value.value())?;
-                if deltas_by_hash.insert(hash, changes).is_some() {
-                    return Err(StorageError("duplicate stored state delta".into()));
-                }
-            }
-        }
-
-        let mut undo_by_hash = HashMap::<Hash32, Vec<StateChange>>::new();
-        {
-            let table = read.open_table(UNDO).map_err(fail)?;
-            for entry in table.iter().map_err(fail)? {
-                let (key, value) = entry.map_err(fail)?;
-                let hash: [u8; 32] = key.value().try_into()
-                    .map_err(|_| StorageError("stored undo key is not 32 bytes".into()))?;
-                let hash = Hash32::new(hash);
-                let block = blocks_by_hash.get(&hash)
-                    .ok_or_else(|| StorageError("undo record references an unknown block".into()))?;
-                if block.height == 0 {
-                    return Err(StorageError("genesis must not have an undo record".into()));
-                }
-                let changes = decode_undo(value.value())?;
-                if undo_by_hash.insert(hash, changes).is_some() {
-                    return Err(StorageError("duplicate stored undo record".into()));
-                }
-            }
-        }
-
-        let mut canonical_by_height = BTreeMap::<u64, Hash32>::new();
-        {
-            let table = read.open_table(CANONICAL).map_err(fail)?;
-            for entry in table.iter().map_err(fail)? {
-                let (key, value) = entry.map_err(fail)?;
-                let height_bytes: [u8; 8] = key.value().try_into()
-                    .map_err(|_| StorageError("canonical height key is not 8 bytes".into()))?;
-                let hash_bytes: [u8; 32] = value.value().try_into()
-                    .map_err(|_| StorageError("canonical block hash is not 32 bytes".into()))?;
-                if canonical_by_height.insert(u64::from_be_bytes(height_bytes), Hash32::new(hash_bytes)).is_some() {
-                    return Err(StorageError("duplicate canonical height".into()));
-                }
-            }
-        }
-
-        let (meta_tip, meta_genesis) = {
-            let table = read.open_table(META).map_err(fail)?;
-            let tip = table.get(META_TIP).map_err(fail)?
-                .map(|value| value.value().try_into().map(Hash32::new)
-                    .map_err(|_| StorageError("corrupt canonical tip metadata".into())))
-                .transpose()?;
-            let genesis = table.get(META_GENESIS).map_err(fail)?
-                .map(|value| value.value().try_into().map(Hash32::new)
-                    .map_err(|_| StorageError("corrupt genesis metadata".into())))
-                .transpose()?;
-            (tip, genesis)
-        };
-
-        let mut materialized_state = BTreeMap::<Vec<u8>, Vec<u8>>::new();
-        {
-            let table = read.open_table(STATE).map_err(fail)?;
-            for entry in table.iter().map_err(fail)? {
-                let (key, value) = entry.map_err(fail)?;
-                let key = key.value();
-                let value = value.value();
-                if key.is_empty() || key.len() > MAX_KEY_BYTES || value.len() > MAX_VALUE_BYTES {
-                    return Err(StorageError("materialized state entry exceeds storage bounds".into()));
-                }
-                materialized_state.insert(key.to_vec(), value.to_vec());
-            }
-        }
-        drop(read);
-
-        let genesis_blocks = blocks_by_hash.values()
-            .filter(|block| block.parent.is_none() && block.height == 0)
-            .count();
-        if !blocks_by_hash.is_empty() && genesis_blocks != 1 {
-            return Err(StorageError("database must contain exactly one Genesis block".into()));
-        }
-
-        for (hash, block) in &blocks_by_hash {
-            if !deltas_by_hash.contains_key(hash) {
-                return Err(StorageError("stored block has no state delta".into()));
-            }
+        let mut block_count = 0usize;
+        let mut genesis_count = 0usize;
+        for entry in blocks.iter().map_err(fail)? {
+            let (key, value) = entry.map_err(fail)?;
+            let hash_bytes: [u8; 32] = key.value().try_into()
+                .map_err(|_| StorageError("stored block key is not 32 bytes".into()))?;
+            let hash = Hash32::new(hash_bytes);
+            let block = decode_block(value.value(), hash)?;
+            block_count += 1;
             match block.parent {
-                None if block.height == 0 => {}
+                None if block.height == 0 => genesis_count += 1,
                 None => return Err(StorageError("non-genesis block has no parent".into())),
                 Some(parent_hash) => {
-                    let parent = blocks_by_hash.get(&parent_hash)
+                    let parent_raw = blocks.get(parent_hash.as_bytes().as_slice()).map_err(fail)?
                         .ok_or_else(|| StorageError("stored block parent is missing".into()))?;
+                    let parent = decode_block(parent_raw.value(), parent_hash)?;
                     if parent.height.checked_add(1) != Some(block.height)
                         || block.cumulative_work <= parent.cumulative_work
                     {
@@ -351,28 +261,82 @@ impl ChainStore {
             }
         }
 
+        let mut delta_count = 0usize;
+        for entry in deltas.iter().map_err(fail)? {
+            let (key, value) = entry.map_err(fail)?;
+            let hash_bytes: [u8; 32] = key.value().try_into()
+                .map_err(|_| StorageError("stored delta key is not 32 bytes".into()))?;
+            let hash = Hash32::new(hash_bytes);
+            if blocks.get(hash.as_bytes().as_slice()).map_err(fail)?.is_none() {
+                return Err(StorageError("state delta references an unknown block".into()));
+            }
+            decode_changes(value.value())?;
+            delta_count += 1;
+        }
+        if delta_count != block_count {
+            return Err(StorageError("stored block and state-delta counts differ".into()));
+        }
+
+        let mut undo_count = 0usize;
+        for entry in undo.iter().map_err(fail)? {
+            let (key, value) = entry.map_err(fail)?;
+            let hash_bytes: [u8; 32] = key.value().try_into()
+                .map_err(|_| StorageError("stored undo key is not 32 bytes".into()))?;
+            let hash = Hash32::new(hash_bytes);
+            let block_raw = blocks.get(hash.as_bytes().as_slice()).map_err(fail)?
+                .ok_or_else(|| StorageError("undo record references an unknown block".into()))?;
+            if decode_block(block_raw.value(), hash)?.height == 0 {
+                return Err(StorageError("genesis must not have an undo record".into()));
+            }
+            decode_undo(value.value())?;
+            undo_count += 1;
+        }
+
+        let meta_tip = meta.get(META_TIP).map_err(fail)?
+            .map(|value| value.value().try_into().map(Hash32::new)
+                .map_err(|_| StorageError("corrupt canonical tip metadata".into())))
+            .transpose()?;
+        let meta_genesis = meta.get(META_GENESIS).map_err(fail)?
+            .map(|value| value.value().try_into().map(Hash32::new)
+                .map_err(|_| StorageError("corrupt genesis metadata".into())))
+            .transpose()?;
+
         let mut replayed_state = BTreeMap::<Vec<u8>, Vec<u8>>::new();
         let mut previous_hash = None;
-        for (expected_height, (height, hash)) in canonical_by_height.iter().enumerate() {
-            if *height != expected_height as u64 {
+        let mut first_hash = None;
+        let mut last_hash = None;
+        let mut expected_height = 0u64;
+        for entry in canonical.iter().map_err(fail)? {
+            let (key, value) = entry.map_err(fail)?;
+            let height_bytes: [u8; 8] = key.value().try_into()
+                .map_err(|_| StorageError("canonical height key is not 8 bytes".into()))?;
+            let height = u64::from_be_bytes(height_bytes);
+            if height != expected_height {
                 return Err(StorageError("canonical height index contains a gap".into()));
             }
-            let block = blocks_by_hash.get(hash)
+            let hash_bytes: [u8; 32] = value.value().try_into()
+                .map_err(|_| StorageError("canonical block hash is not 32 bytes".into()))?;
+            let hash = Hash32::new(hash_bytes);
+            let block_raw = blocks.get(hash.as_bytes().as_slice()).map_err(fail)?
                 .ok_or_else(|| StorageError("canonical index references a missing block".into()))?;
-            if block.height != *height || block.parent != previous_hash {
+            let block = decode_block(block_raw.value(), hash)?;
+            if block.height != height || block.parent != previous_hash {
                 return Err(StorageError("canonical ancestry does not match height index".into()));
             }
-            let delta = deltas_by_hash.get(hash)
-                .ok_or_else(|| StorageError("canonical delta missing".into()))?;
-            if *height > 0 {
-                let undo = undo_by_hash.get(hash)
+            let delta_raw = deltas.get(hash.as_bytes().as_slice()).map_err(fail)?
+                .ok_or_else(|| StorageError("canonical state delta is missing".into()))?;
+            let delta = decode_changes(delta_raw.value())?;
+
+            if height > 0 {
+                let undo_raw = undo.get(hash.as_bytes().as_slice()).map_err(fail)?
                     .ok_or_else(|| StorageError("canonical block is missing its undo record".into()))?;
+                let undo_changes = decode_undo(undo_raw.value())?;
                 let delta_keys: HashSet<&[u8]> = delta.iter().map(|change| change.key.as_slice()).collect();
-                let undo_keys: HashSet<&[u8]> = undo.iter().map(|change| change.key.as_slice()).collect();
+                let undo_keys: HashSet<&[u8]> = undo_changes.iter().map(|change| change.key.as_slice()).collect();
                 if delta_keys != undo_keys {
                     return Err(StorageError("canonical undo keys do not match its state delta".into()));
                 }
-                for change in undo {
+                for change in &undo_changes {
                     match (replayed_state.get(&change.key), &change.value) {
                         (Some(current), Some(previous)) if current == previous => {}
                         (None, None) => {}
@@ -380,33 +344,54 @@ impl ChainStore {
                     }
                 }
             }
-            for change in delta {
+
+            for change in &delta {
                 match &change.value {
                     Some(value) => { replayed_state.insert(change.key.clone(), value.clone()); }
                     None => { replayed_state.remove(&change.key); }
                 }
             }
-            previous_hash = Some(*hash);
+            if first_hash.is_none() { first_hash = Some(hash); }
+            previous_hash = Some(hash);
+            last_hash = Some(hash);
+            expected_height = expected_height.checked_add(1)
+                .ok_or_else(|| StorageError("canonical height overflow".into()))?;
         }
 
-        match (canonical_by_height.first_key_value(), canonical_by_height.last_key_value(), meta_genesis, meta_tip) {
-            (None, None, None, None) if blocks_by_hash.is_empty() => {}
-            (Some((zero, genesis)), Some((last_height, tip)), Some(meta_genesis), Some(meta_tip))
-                if *zero == 0 && *genesis == meta_genesis && *tip == meta_tip
-                    && previous_hash == Some(meta_tip)
-                    && last_height.checked_add(1) == Some(canonical_by_height.len() as u64) => {}
-            _ => return Err(StorageError("canonical indexes and chain metadata disagree".into())),
+        if expected_height == 0 {
+            if block_count != 0 || genesis_count != 0 || meta_tip.is_some() || meta_genesis.is_some() {
+                return Err(StorageError("non-empty chain database has no canonical Genesis".into()));
+            }
+        } else if genesis_count != 1
+            || first_hash != meta_genesis
+            || last_hash != meta_tip
+            || previous_hash != meta_tip
+        {
+            return Err(StorageError("canonical indexes and chain metadata disagree".into()));
         }
 
-        if replayed_state != materialized_state {
-            return Err(StorageError("materialized chain state differs from replayed canonical deltas".into()));
+        let mut state_count = 0usize;
+        for entry in state.iter().map_err(fail)? {
+            let (key, value) = entry.map_err(fail)?;
+            let key = key.value();
+            let value = value.value();
+            if key.is_empty() || key.len() > MAX_KEY_BYTES || value.len() > MAX_VALUE_BYTES {
+                return Err(StorageError("materialized state entry exceeds storage bounds".into()));
+            }
+            if replayed_state.get(key).map(Vec::as_slice) != Some(value) {
+                return Err(StorageError("materialized chain state differs from replayed canonical deltas".into()));
+            }
+            state_count += 1;
+        }
+        if state_count != replayed_state.len() {
+            return Err(StorageError("materialized chain state is missing replayed entries".into()));
         }
 
         Ok(StorageAudit {
-            blocks: blocks_by_hash.len(),
-            canonical_blocks: canonical_by_height.len(),
-            state_entries: materialized_state.len(),
-            undo_records: undo_by_hash.len(),
+            blocks: block_count,
+            canonical_blocks: expected_height as usize,
+            state_entries: state_count,
+            undo_records: undo_count,
         })
     }
 
