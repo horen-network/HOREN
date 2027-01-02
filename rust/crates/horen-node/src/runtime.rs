@@ -34,6 +34,11 @@ use std::{
 };
 use tracing::{debug, info, warn};
 
+fn bootstrap_retry_delay(attempt: u32) -> Duration {
+    let multiplier = 1u64.checked_shl(attempt.min(6)).unwrap_or(u64::MAX);
+    Duration::from_secs(5u64.saturating_mul(multiplier).min(300))
+}
+
 fn bootstrap_netgroup(address: &Multiaddr) -> Option<String> {
     let components: Vec<&str> = address.to_string().split('/').collect();
     for pair in components.windows(2) {
@@ -1043,6 +1048,16 @@ mod tests {
 #[cfg(test)]
 mod bootstrap_diversity_tests {
     use super::*;
+
+    #[test]
+    fn bootstrap_retry_uses_capped_exponential_backoff() {
+        assert_eq!(bootstrap_retry_delay(0), Duration::from_secs(5));
+        assert_eq!(bootstrap_retry_delay(1), Duration::from_secs(10));
+        assert_eq!(bootstrap_retry_delay(2), Duration::from_secs(20));
+        assert_eq!(bootstrap_retry_delay(5), Duration::from_secs(160));
+        assert_eq!(bootstrap_retry_delay(6), Duration::from_secs(300));
+        assert_eq!(bootstrap_retry_delay(100), Duration::from_secs(300));
+    }
 
     #[test]
     fn ipv4_bootstrap_peers_are_grouped_by_sixteen_bit_prefix() {
