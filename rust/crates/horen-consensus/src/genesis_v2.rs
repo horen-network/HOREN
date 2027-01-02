@@ -187,6 +187,7 @@ pub enum GenesisDescriptorV2Error {
     GenesisBodyTooLarge,
     HeaderNetworkMismatch,
     InvalidGenesisHeight,
+    InvalidGenesisNonce,
     InvalidGenesisParent,
     HeaderTimestampMismatch,
     HeaderTargetMismatch,
