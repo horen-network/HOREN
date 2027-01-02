@@ -373,21 +373,18 @@ pub fn verify_chain(config: NodeConfig) -> Result<()> {
         if store.canonical_hash(height - 1)? != Some(parent_hash) {
             bail!("canonical parent index mismatch at height {height}");
         }
+        let header = BlockHeader::decode(&record.header)
+            .map_err(|error| anyhow::anyhow!("invalid stored header at height {height}: {error:?}"))?;
         let parent_record = store.get_block(parent_hash)?
             .with_context(|| format!("canonical parent record missing at height {height}"))?;
         let parent_work = ChainWork::from_be_bytes(parent_record.cumulative_work);
-        let block_work = ChainWork::from_block_target(
-            BlockHeader::decode(&record.header)
-                .map_err(|error| anyhow::anyhow!("invalid stored header at height {height}: {error:?}"))?
-                .target(),
-        ).map_err(|error| anyhow::anyhow!("invalid block target at height {height}: {error:?}"))?;
+        let block_work = ChainWork::from_block_target(header.target())
+            .map_err(|error| anyhow::anyhow!("invalid block target at height {height}: {error:?}"))?;
         let expected_work = parent_work.checked_add(block_work)
             .map_err(|error| anyhow::anyhow!("cumulative work overflow at height {height}: {error:?}"))?;
         if expected_work.to_big_endian() != record.cumulative_work {
             bail!("stored cumulative work mismatch at height {height}");
         }
-        let header = BlockHeader::decode(&record.header)
-            .map_err(|error| anyhow::anyhow!("invalid stored header at height {height}: {error:?}"))?;
         let body = BlockBody::decode(&record.body)
             .map_err(|error| anyhow::anyhow!("invalid stored body at height {height}: {error:?}"))?;
         let parent_state = ChainState::from_storage_entries(store.state_entries_at(parent_hash)?)
