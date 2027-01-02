@@ -66,7 +66,7 @@ this is a testnet foundation, not a long-term mainnet storage design.
 ## Still missing
 
 - Mainnet coin type and HRP.
-- SLIP-39 implementation with upstream vectors.
+- Independent SLIP-39 restore tests against upstream reference vectors and a\n  cross-implementation interoperability drill.
 - Durable note database, atomic filesystem writer, scanning cursor and
   encrypted note/witness record storage.
 - Wallet-side automated historical scanner tied directly to ChainStore.
