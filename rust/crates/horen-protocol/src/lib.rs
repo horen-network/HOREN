@@ -893,6 +893,21 @@ mod tests {
     }
 
     #[test]
+    fn merkle_state_root_commits_output_set_and_is_order_independent() {
+        let empty = ChainState::default();
+        let mut one = ChainState::default();
+        one.apply_coinbase_outputs(&[Hash32::new([1; 32])]).unwrap();
+        let mut two = ChainState::default();
+        two.apply_coinbase_outputs(&[Hash32::new([1; 32]), Hash32::new([2; 32])]).unwrap();
+        let mut reversed = ChainState::default();
+        reversed.apply_coinbase_outputs(&[Hash32::new([2; 32]), Hash32::new([1; 32])]).unwrap();
+
+        assert_ne!(empty.state_commitment(), one.state_commitment());
+        assert_ne!(one.state_commitment(), two.state_commitment());
+        assert_eq!(two.state_commitment(), reversed.state_commitment());
+    }
+
+    #[test]
     fn branch_issuance_is_persisted_committed_and_hard_capped() {
         let cap = Amount::from_units(1_000);
         let mut state = ChainState::default();
