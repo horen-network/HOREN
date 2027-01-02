@@ -35,6 +35,7 @@ pub const WALLET_ENTROPY_BYTES: usize = 32;
 pub const MAX_TRACKED_COMMITMENTS: u64 = 1u64 << 32;
 pub const MAX_WALLET_JOURNAL_BLOCKS: u64 = 1_000_000;
 pub const MAX_WALLET_CHECKPOINT_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_SLIP39_ITERATION_EXPONENT: u8 = 3;
 
 pub struct Wallet {
     spending_key: SpendingKey,
@@ -146,6 +147,74 @@ impl Wallet {
         seed.zeroize();
         let full_viewing_key = FullViewingKey::from(&spending_key);
         Ok(Self { spending_key, full_viewing_key, account, coin_type, backup_entropy })
+    }
+
+    /// Create three standard SLIP-39 shares with a 2-of-3 threshold.
+    /// The SLIP-39 passphrase is intentionally empty: a wrong passphrase is
+    /// indistinguishable from a different valid secret in the standard.
+    pub fn split_recovery_shares(&self) -> Result<Vec<String>, WalletError> {
+        let groups = slip39_core::generate_mnemonics(
+            1,
+            &[GroupSpec::new(2, 3)],
+            &self.backup_entropy[..],
+            b"",
+            true,
+            1,
+        ).map_err(|_| WalletError::Slip39GenerationFailed)?;
+        let shares = groups.into_iter().next().ok_or(WalletError::Slip39GenerationFailed)?;
+        if shares.len() != 3 {
+            return Err(WalletError::Slip39GenerationFailed);
+        }
+        Ok(shares)
+    }
+
+    /// Restore a testnet wallet from any two of the three SLIP-39 shares.
+    /// The optional BIP-39 passphrase must match the one used when the wallet
+    /// was created. Compare the returned fingerprint with a separately stored
+    /// fingerprint to detect a wrong BIP-39 passphrase.
+    pub fn restore_from_recovery_shares(
+        mnemonics: &[&str],
+        bip39_passphrase: &str,
+    ) -> Result<Self, WalletError> {
+        if mnemonics.len() != 2 {
+            return Err(WalletError::InvalidSlip39Shares);
+        }
+        let shares = mnemonics.iter()
+            .map(|mnemonic| Share::from_mnemonic(mnemonic).map_err(|_| WalletError::InvalidSlip39Shares))
+            .collect::<Result<Vec<_>, _>>()?;
+        let headers: Vec<_> = shares.iter().map(Share::header).collect();
+        let first = headers.first().ok_or(WalletError::InvalidSlip39Shares)?;
+        if headers.iter().any(|header| {
+            header.identifier != first.identifier
+                || !header.extendable
+                || header.iteration_exponent != first.iteration_exponent
+                || header.group_index != 0
+                || header.group_threshold != 1
+                || header.group_count != 1
+                || header.member_threshold != 2
+        }) || headers[0].member_index == headers[1].member_index {
+            return Err(WalletError::InvalidSlip39Shares);
+        }
+        if first.iteration_exponent > MAX_SLIP39_ITERATION_EXPONENT {
+            return Err(WalletError::UnsupportedSlip39Cost);
+        }
+        let encrypted = EncryptedSecret::recover(&shares)
+            .map_err(|_| WalletError::InvalidSlip39Shares)?;
+        if encrypted.iteration_exponent() > MAX_SLIP39_ITERATION_EXPONENT {
+            return Err(WalletError::UnsupportedSlip39Cost);
+        }
+        let entropy = encrypted.decrypt(b"");
+        if entropy.len() != WALLET_ENTROPY_BYTES {
+            return Err(WalletError::InvalidSlip39SecretLength);
+        }
+        let mnemonic = Mnemonic::from_entropy_in(Language::English, &entropy)
+            .map_err(|_| WalletError::InvalidSlip39SecretLength)?;
+        Self::from_mnemonic_object(
+            &mnemonic,
+            bip39_passphrase,
+            PROVISIONAL_TESTNET_COIN_TYPE,
+            DEFAULT_ACCOUNT,
+        )
     }
 
     /// Raw 43-byte Orchard receiver. This is not a bech32m display address.
@@ -942,6 +1011,40 @@ mod tests {
         assert!(fee_many_actions > fee_two_actions);
         let capped = FeePolicy { maximum_fee: Amount::from_units(1), ..policy };
         assert_eq!(capped.estimate_fee(1, 1), Err(WalletTransactionError::FeeCapExceeded));
+    }
+
+    #[test]
+    fn slip39_two_of_three_restores_the_same_wallet_and_rejects_bad_share_sets() {
+        let entropy = [42u8; WALLET_ENTROPY_BYTES];
+        let mnemonic = Mnemonic::from_entropy_in(Language::English, &entropy).unwrap();
+        let wallet = Wallet::from_mnemonic_object(
+            &mnemonic, "wallet-passphrase", PROVISIONAL_TESTNET_COIN_TYPE, DEFAULT_ACCOUNT,
+        ).unwrap();
+        let shares = wallet.split_recovery_shares().unwrap();
+        assert_eq!(shares.len(), 3);
+        let restored_a = Wallet::restore_from_recovery_shares(
+            &[&shares[0], &shares[1]], "wallet-passphrase",
+        ).unwrap();
+        let restored_b = Wallet::restore_from_recovery_shares(
+            &[&shares[0], &shares[2]], "wallet-passphrase",
+        ).unwrap();
+        assert_eq!(restored_a.fingerprint(), wallet.fingerprint());
+        assert_eq!(restored_b.fingerprint(), wallet.fingerprint());
+        assert_eq!(
+            Wallet::restore_from_recovery_shares(&[&shares[0]], "wallet-passphrase").err(),
+            Some(WalletError::InvalidSlip39Shares)
+        );
+        let other_mnemonic = Mnemonic::from_entropy_in(Language::English, &[43u8; WALLET_ENTROPY_BYTES]).unwrap();
+        let other_wallet = Wallet::from_mnemonic_object(
+            &other_mnemonic, "wallet-passphrase", PROVISIONAL_TESTNET_COIN_TYPE, DEFAULT_ACCOUNT,
+        ).unwrap();
+        let other_shares = other_wallet.split_recovery_shares().unwrap();
+        assert_eq!(
+            Wallet::restore_from_recovery_shares(
+                &[&shares[0], &other_shares[0]], "wallet-passphrase",
+            ).err(),
+            Some(WalletError::InvalidSlip39Shares)
+        );
     }
 
     #[test]
