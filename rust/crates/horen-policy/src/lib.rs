@@ -370,15 +370,16 @@ mod tests {
     }
 
     fn policy() -> OwnerPolicy {
+        use ed25519_dalek::SigningKey;
         OwnerPolicy {
             version: 3,
             per_transaction_limit: Amount::from_units(80),
             period_limit: Amount::from_units(100),
             period_blocks: 10,
             step_up_threshold: Amount::from_units(50),
-            owner_verifying_key: [1; 32],
-            step_up_verifying_key: [2; 32],
-            recovery_verifying_key: [3; 32],
+            owner_verifying_key: SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes(),
+            step_up_verifying_key: SigningKey::from_bytes(&[2; 32]).verifying_key().to_bytes(),
+            recovery_verifying_key: SigningKey::from_bytes(&[3; 32]).verifying_key().to_bytes(),
             recovery_delay_blocks: 100,
         }
     }
@@ -434,11 +435,14 @@ mod tests {
         let recovery = SigningKey::from_bytes(&[13; 32]);
         let mut configured = policy();
         configured.recovery_verifying_key = recovery.verifying_key().to_bytes();
+        let new_owner = SigningKey::from_bytes(&[21; 32]);
+        let new_step_up = SigningKey::from_bytes(&[22; 32]);
+        let new_recovery = SigningKey::from_bytes(&[23; 32]);
         let request = RecoveryRequest {
             policy_version: configured.version,
-            new_owner_verifying_key: [21; 32],
-            new_step_up_verifying_key: [22; 32],
-            new_recovery_verifying_key: [23; 32],
+            new_owner_verifying_key: new_owner.verifying_key().to_bytes(),
+            new_step_up_verifying_key: new_step_up.verifying_key().to_bytes(),
+            new_recovery_verifying_key: new_recovery.verifying_key().to_bytes(),
             requested_at_height: BlockHeight::new(19),
             activation_height: BlockHeight::new(120),
         };
@@ -449,8 +453,8 @@ mod tests {
         );
         assert_eq!(
             apply_recovery(&configured, BlockHeight::new(120), request, &signature.to_bytes())
-                .map(|updated| (updated.version, updated.owner_verifying_key, updated.recovery_verifying_key)),
-            Ok((4, [21; 32], [23; 32]))
+                 .map(|updated| (updated.version, updated.owner_verifying_key, updated.recovery_verifying_key)),
+            Ok((4, new_owner.verifying_key().to_bytes(), new_recovery.verifying_key().to_bytes()))
         );
     }
 
