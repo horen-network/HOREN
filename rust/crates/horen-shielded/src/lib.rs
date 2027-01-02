@@ -10,7 +10,7 @@ use blake3::Hasher;
 use horen_primitives::{Amount, BlockHeight, Hash32, NetworkId};
 use orchard::{
     bundle::{Authorization, Authorized, BatchError, BatchValidator, Bundle, BundleVersion, Flags, TxVersion},
-    builder::{BuildError, Builder, BundleType},
+    builder::{BuildError, Builder, BundleType, InProgress, Unproven, Unauthorized},
     circuit::{OrchardCircuitVersion, ProvingKey, VerifyingKey},
     keys::SpendAuthorizingKey,
     tree::Anchor,
@@ -196,6 +196,26 @@ pub fn new_ironwood_coinbase_builder(anchor: Anchor) -> Result<Builder, BuildErr
     Builder::new(BundleType::Coinbase, bundle_version(), coinbase_flags(), anchor)
 }
 
+/// An output-only coinbase bundle after action construction but before
+/// proof generation. This split lets Genesis derive the founder commitment
+/// from the actual output action, place it in the descriptor, and only then
+/// sign the descriptor-bound proof.
+pub struct PendingIronwoodCoinbase {
+    bundle: Bundle<InProgress<Unproven, Unauthorized>, i64>,
+}
+
+impl PendingIronwoodCoinbase {
+    pub fn output_commitments(&self) -> Vec<Hash32> {
+        self.bundle.actions().iter()
+            .map(|action| Hash32::new(action.cmx().to_bytes()))
+            .collect()
+    }
+
+    pub fn value_balance(&self) -> i64 {
+        *self.bundle.value_balance()
+    }
+}
+
 /// Cached Ironwood V3 proving key. Circuit setup is expensive; construct once
 /// per wallet/miner process and reuse it.
 pub struct IronwoodProver {
@@ -205,6 +225,60 @@ pub struct IronwoodProver {
 impl IronwoodProver {
     pub fn new() -> Self {
         Self { proving_key: ProvingKey::build(circuit_version()) }
+    }
+
+    /// Build the output-only coinbase actions without proving them yet.
+    pub fn prepare_coinbase<R: rand::Rng>(
+        &self,
+        builder: Builder,
+        mut rng: R,
+    ) -> Result<Option<PendingIronwoodCoinbase>, ShieldedProverError> {
+        let Some((bundle, _metadata)) = builder
+            .build::<i64>(&mut rng)
+            .map_err(|error| ShieldedProverError::Build(error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        if bundle.flags().spends_enabled() || !bundle.flags().outputs_enabled() {
+            return Err(ShieldedProverError::InvalidCoinbaseBuilder);
+        }
+        Ok(Some(PendingIronwoodCoinbase { bundle }))
+    }
+
+    /// Complete a prepared coinbase after its output commitment has been
+    /// committed in the Genesis descriptor or block-height context.
+    pub fn prove_prepared_coinbase<R: rand::Rng + rand::CryptoRng>(
+        &self,
+        pending: PendingIronwoodCoinbase,
+        network_id: NetworkId,
+        genesis_descriptor_commitment: Hash32,
+        height: BlockHeight,
+        expected_claim: Amount,
+        mut rng: R,
+    ) -> Result<Vec<u8>, ShieldedProverError> {
+        if pending.value_balance() != -i64::try_from(expected_claim.units())
+            .map_err(|_| ShieldedProverError::InvalidCoinbaseBuilder)?
+        {
+            return Err(ShieldedProverError::InvalidCoinbaseBuilder);
+        }
+        let effects = canonical_bundle_effects(&pending.bundle)
+            .map_err(ShieldedProverError::Verification)?;
+        let sighash = coinbase_sighash(
+            network_id,
+            genesis_descriptor_commitment,
+            height,
+            expected_claim,
+            &effects,
+        );
+        let action_sighashes = vec![sighash; pending.bundle.actions().len()];
+        let proved = pending.bundle
+            .create_proof(&self.proving_key, &mut rng)
+            .map_err(|error| ShieldedProverError::Build(error.to_string()))?;
+        let authorized = proved
+            .apply_signatures_with_sighashes(&mut rng, &action_sighashes, sighash, &[])
+            .map_err(|error| ShieldedProverError::Build(error.to_string()))?;
+        encode_ironwood_bundle(&authorized)
+            .map_err(ShieldedProverError::Verification)
     }
 
     /// Build a real proof, sign every action and the binding key with the
@@ -297,6 +371,7 @@ impl Default for IronwoodProver {
 pub enum ShieldedProverError {
     Build(String),
     Verification(ShieldedVerifyError),
+    InvalidCoinbaseBuilder,
 }
 
 /// A long-lived verifier. Construct once and reuse the verifying key.
