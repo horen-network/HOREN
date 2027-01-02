@@ -161,7 +161,9 @@ impl PrpVerifier {
         info_json: &[u8],
         expected_chain_hash: [u8; 32],
     ) -> Result<Self, PrpError> {
-        let issuer_key = PublicKey::from_bytes(issuer_public_key)
+        let issuer_key_bytes: &[u8; 96] = issuer_public_key.try_into()
+            .map_err(|_| PrpError::InvalidIssuerKey)?;
+        let issuer_key = PublicKey::from_bytes(issuer_key_bytes)
             .map_err(|_| PrpError::InvalidIssuerKey)?;
         let beacon_verifier = PinnedDrandVerifier::from_info_json(info_json, expected_chain_hash)?;
         Ok(Self { network_id, issuer_key, beacon_verifier })
@@ -182,7 +184,9 @@ impl PrpVerifier {
             return Err(PrpError::InvalidCredential);
         }
         let proof = Proof::from_bytes(&presentation.proof_bytes);
-        let pseudonym = Pseudonym::from_bytes(&presentation.pseudonym_bytes)
+        let pseudonym_bytes: &[u8; 48] = presentation.pseudonym_bytes.as_slice().try_into()
+            .map_err(|_| PrpError::InvalidCredential)?;
+        let pseudonym = Pseudonym::from_bytes(pseudonym_bytes)
             .map_err(|_| PrpError::InvalidCredential)?;
 
         let eligibility = ELIGIBILITY_MESSAGE;
@@ -311,7 +315,7 @@ fn compute_distribution(
     let remainder = snapshot.pool_amount % winners as u128;
     let mut payouts = Vec::with_capacity(winners);
     for (index, (_, participant)) in selected.iter().enumerate() {
-        let amount = base + u128::from((index as u128) < remainder);
+        let amount = base + if (index as u128) < remainder { 1 } else { 0 };
         payouts.push(Payout {
             participant_nullifier: participant.nullifier,
             payout_commitment: participant.payout_commitment,
