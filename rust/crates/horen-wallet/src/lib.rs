@@ -887,14 +887,14 @@ impl EncryptedMnemonic {
 }
 
 fn read_u64(bytes: &[u8], cursor: &mut usize) -> Result<u64, WalletError> {
-    let end = cursor.checked_add(8).ok_or(WalletError::InvalidCheckpoint)?;
+    let end = (*cursor).checked_add(8).ok_or(WalletError::InvalidCheckpoint)?;
     let value = bytes.get(*cursor..end).ok_or(WalletError::InvalidCheckpoint)?;
     *cursor = end;
     Ok(u64::from_le_bytes(value.try_into().map_err(|_| WalletError::InvalidCheckpoint)?))
 }
 
 fn read_hash(bytes: &[u8], cursor: &mut usize) -> Result<Hash32, WalletError> {
-    let end = cursor.checked_add(32).ok_or(WalletError::InvalidCheckpoint)?;
+    let end = (*cursor).checked_add(32).ok_or(WalletError::InvalidCheckpoint)?;
     let value = bytes.get(*cursor..end).ok_or(WalletError::InvalidCheckpoint)?;
     *cursor = end;
     Ok(Hash32::new(value.try_into().map_err(|_| WalletError::InvalidCheckpoint)?))
