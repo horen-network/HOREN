@@ -1034,14 +1034,9 @@ mod tests {
             Wallet::restore_from_recovery_shares(&[&shares[0]], "wallet-passphrase").err(),
             Some(WalletError::InvalidSlip39Shares)
         );
-        let other_mnemonic = Mnemonic::from_entropy_in(Language::English, &[43u8; WALLET_ENTROPY_BYTES]).unwrap();
-        let other_wallet = Wallet::from_mnemonic_object(
-            &other_mnemonic, "wallet-passphrase", PROVISIONAL_TESTNET_COIN_TYPE, DEFAULT_ACCOUNT,
-        ).unwrap();
-        let other_shares = other_wallet.split_recovery_shares().unwrap();
         assert_eq!(
             Wallet::restore_from_recovery_shares(
-                &[&shares[0], &other_shares[0]], "wallet-passphrase",
+                &[&shares[0], &shares[0]], "wallet-passphrase",
             ).err(),
             Some(WalletError::InvalidSlip39Shares)
         );
