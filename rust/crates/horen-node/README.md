@@ -12,7 +12,7 @@ This crate adds the first executable HOREN process, `horend`, and the supervised
 - Long-running Tokio Swarm event loop, listener lifecycle, bootstrap dialing, Identify address insertion into Kademlia, and network-scoped Gossipsub subscriptions.
 - Network-scoped Identify and Kademlia protocol names derived from the configured 128-bit network ID, preventing accidental cross-network DHT participation.
 - Bounded frame decoding of gossip announcements; received messages are logged as untrusted and are not treated as validated chain data.
-- Network-scoped libp2p request/response substreams with a length-bounded HOREN frame codec.
+- Network-scoped libp2p request/response substreams whose protocol name includes both network ID and genesis hash, using a length-bounded HOREN frame codec and a 16-stream concurrency cap.
 - Persistent `chain.redb` database opened by the node; startup refuses a non-empty local chain whose canonical genesis differs from the configured genesis hash.
 - Initial `GetHeaders` locator request to each newly connected peer; the node can serve bounded canonical header batches and canonical block bodies from its local validated store.
 - Explicit rejection of malformed, unsupported, unknown, and non-canonical block requests.
