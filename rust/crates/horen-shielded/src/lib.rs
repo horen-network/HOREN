@@ -9,13 +9,18 @@
 use blake3::Hasher;
 use horen_primitives::{Amount, BlockHeight, Hash32, NetworkId};
 use orchard::{
-    bundle::{Authorized, BatchError, BatchValidator, Bundle, BundleVersion, Flags},
+    bundle::{Authorized, BatchError, BatchValidator, Bundle, BundleVersion, Flags, TxVersion},
     circuit::{OrchardCircuitVersion, VerifyingKey},
     note::NoteVersion,
     value::NoteValue,
+    ValuePool,
 };
+use zcash_primitives::transaction::components::orchard::{read_v6_bundle, write_v6_bundle};
+use zcash_protocol::{consensus::BranchId, value::ZatBalance};
 
 const TRANSACTION_SIGHASH_DOMAIN: &[u8] = b"HOREN_IRONWOOD_TX_SIGHASH_V1";
+const COINBASE_SIGHASH_DOMAIN: &[u8] = b"HOREN_IRONWOOD_COINBASE_SIGHASH_V1";
+pub const MAX_IRONWOOD_BUNDLE_BYTES: usize = 1_000_000;
 
 /// The only shielded bundle version accepted for new HOREN funds.
 pub const fn bundle_version() -> BundleVersion {
@@ -68,6 +73,104 @@ pub fn transaction_sighash(
     hasher.update(network_id.as_bytes());
     hasher.update(genesis_descriptor_commitment.as_bytes());
     hasher.update(&expiry_height.get().to_le_bytes());
+    hasher.update(&(canonical_effects.len() as u64).to_le_bytes());
+    hasher.update(canonical_effects);
+    *hasher.finalize().as_bytes()
+}
+
+/// Decode the canonical Ironwood v6 bundle encoding used by HOREN transactions.
+/// The v6 wire grammar is delegated to the pinned Zcash protocol codec; HOREN
+/// selects only the Ironwood V3 pool and does not inherit Zcash consensus rules.
+pub fn decode_ironwood_bundle(
+    bytes: &[u8],
+) -> Result<Bundle<Authorized, i64>, ShieldedVerifyError> {
+    if bytes.is_empty() || bytes.len() > MAX_IRONWOOD_BUNDLE_BYTES {
+        return Err(ShieldedVerifyError::InvalidBundleLength);
+    }
+    let mut remaining = bytes;
+    let decoded = read_v6_bundle(&mut remaining, BranchId::Nu6_3, ValuePool::Ironwood)
+        .map_err(|_| ShieldedVerifyError::MalformedBundle)?
+        .ok_or(ShieldedVerifyError::EmptyBundle)?;
+    if !remaining.is_empty() {
+        return Err(ShieldedVerifyError::TrailingBundleBytes);
+    }
+    decoded
+        .try_map_value_balance(|balance| Ok::<i64, core::convert::Infallible>(i64::from(balance)))
+        .map_err(|_| ShieldedVerifyError::MalformedBundle)
+}
+
+/// Encode an authorized Ironwood V3 bundle using the canonical v6 component
+/// codec. No HOREN-specific wrapper bytes are added inside this field.
+pub fn encode_ironwood_bundle(
+    bundle: &Bundle<Authorized, i64>,
+) -> Result<Vec<u8>, ShieldedVerifyError> {
+    if bundle.bundle_version() != bundle_version() {
+        return Err(ShieldedVerifyError::WrongBundleVersion);
+    }
+    let value_balance = ZatBalance::from_i64(*bundle.value_balance())
+        .map_err(|_| ShieldedVerifyError::ValueBalanceOutOfRange)?;
+    let bundle = bundle.clone()
+        .try_map_value_balance(|_| Ok::<ZatBalance, core::convert::Infallible>(value_balance))
+        .map_err(|_| ShieldedVerifyError::ValueBalanceOutOfRange)?;
+    let mut bytes = Vec::new();
+    write_v6_bundle(Some(&bundle), &mut bytes)
+        .map_err(|_| ShieldedVerifyError::BundleEncodingFailure)?;
+    if bytes.len() > MAX_IRONWOOD_BUNDLE_BYTES {
+        return Err(ShieldedVerifyError::InvalidBundleLength);
+    }
+    Ok(bytes)
+}
+
+/// Canonical, signature-independent HOREN effect bytes derived from the typed
+/// Ironwood bundle. The bundle commitment binds all actions and value balance;
+/// the anchor is added explicitly because v6 carries it in authorizing data.
+pub fn canonical_bundle_effects(
+    bundle: &Bundle<Authorized, i64>,
+) -> Result<Vec<u8>, ShieldedVerifyError> {
+    if bundle.bundle_version() != bundle_version() {
+        return Err(ShieldedVerifyError::WrongBundleVersion);
+    }
+    let commitment: [u8; 32] = bundle
+        .commitment(TxVersion::V6)
+        .map_err(|_| ShieldedVerifyError::BundleCommitmentFailure)?
+        .into();
+    let mut effects = Vec::with_capacity(96);
+    effects.extend_from_slice(b"HOREN_IRONWOOD_EFFECTS_V1");
+    effects.extend_from_slice(&commitment);
+    effects.extend_from_slice(&bundle.anchor().to_bytes());
+    effects.extend_from_slice(&bundle.value_balance().to_le_bytes());
+    Ok(effects)
+}
+
+/// Extract the ordered public nullifier and output-commitment lists. HOREN
+/// requires the envelope lists to match these exactly, not merely as sets.
+pub fn bundle_public_effects(
+    bundle: &Bundle<Authorized, i64>,
+) -> (Vec<Hash32>, Vec<Hash32>) {
+    let nullifiers = bundle.actions().iter()
+        .map(|action| Hash32::new(action.nullifier().to_bytes()))
+        .collect();
+    let outputs = bundle.actions().iter()
+        .map(|action| Hash32::new(action.cmx().to_bytes()))
+        .collect();
+    (nullifiers, outputs)
+}
+
+/// Coinbase authorization is bound to the exact height, network, genesis
+/// descriptor, claim amount, and signature-independent bundle effects.
+pub fn coinbase_sighash(
+    network_id: NetworkId,
+    genesis_descriptor_commitment: Hash32,
+    height: BlockHeight,
+    expected_claim: Amount,
+    canonical_effects: &[u8],
+) -> [u8; 32] {
+    let mut hasher = Hasher::new();
+    hasher.update(COINBASE_SIGHASH_DOMAIN);
+    hasher.update(network_id.as_bytes());
+    hasher.update(genesis_descriptor_commitment.as_bytes());
+    hasher.update(&height.get().to_le_bytes());
+    hasher.update(&expected_claim.units().to_le_bytes());
     hasher.update(&(canonical_effects.len() as u64).to_le_bytes());
     hasher.update(canonical_effects);
     *hasher.finalize().as_bytes()
@@ -223,6 +326,12 @@ pub enum ShieldedVerifyError {
     ValueOutOfRange,
     NoteValueOutOfRange,
     ValueBalanceOutOfRange,
+    InvalidBundleLength,
+    MalformedBundle,
+    EmptyBundle,
+    TrailingBundleBytes,
+    BundleEncodingFailure,
+    BundleCommitmentFailure,
 }
 
 #[cfg(test)]
