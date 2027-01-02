@@ -427,10 +427,7 @@ pub fn verify_chain(config: NodeConfig) -> Result<()> {
         let context = derive_header_context_v2(&store, &header, &genesis, adjusted_now)
             .map_err(|error| anyhow::anyhow!("invalid branch context at height {height}: {error:?}"))?;
         let key = randomx_key_for_header(&store, &genesis, &header)?;
-        if !engines.contains_key(&key) {
-            engines.insert(key, RandomXEngine::new(&key)
-                .map_err(|error| anyhow::anyhow!("cannot initialize RandomX VM: {error:?}"))?);
-        }
+        ensure_randomx_engine(&mut engines, key)?;
         let engine = engines.get(&key).context("RandomX VM cache insertion failed")?;
         let validated = validate_block_with_genesis_v2(
             &header, &body, context, FUTURE_TIME_LIMIT_SECONDS, &parent_state,
@@ -513,6 +510,21 @@ fn request_next_block(
     Ok(())
 }
 
+fn ensure_randomx_engine(
+    engines: &mut HashMap<[u8; 32], RandomXEngine>,
+    key: [u8; 32],
+) -> Result<()> {
+    if !engines.contains_key(&key) {
+        // RandomX VMs are memory-heavy. Keep only the active branch key to
+        // bound memory even when peers advertise many historical epochs.
+        engines.clear();
+        let engine = RandomXEngine::new(&key)
+            .map_err(|error| anyhow::anyhow!("cannot initialize branch RandomX VM: {error:?}"))?;
+        engines.insert(key, engine);
+    }
+    Ok(())
+}
+
 fn validate_sync_header(
     store: &ChainStore,
     genesis: &GenesisDescriptorV2,
@@ -523,11 +535,7 @@ fn validate_sync_header(
     let context = derive_header_context_v2(store, header, genesis, adjusted_now)
         .map_err(|error| anyhow::anyhow!("header ancestry/difficulty validation failed: {error:?}"))?;
     let key = randomx_key_for_header(store, genesis, header)?;
-    if !engines.contains_key(&key) {
-        let engine = RandomXEngine::new(&key)
-            .map_err(|error| anyhow::anyhow!("cannot initialize branch RandomX VM: {error:?}"))?;
-        engines.insert(key, engine);
-    }
+    ensure_randomx_engine(engines, key)?;
     let engine = engines.get(&key).context("RandomX VM cache insertion failed")?;
     validate_header_hash(header, context, FUTURE_TIME_LIMIT_SECONDS, engine)
         .map_err(|error| anyhow::anyhow!("remote header failed RandomX/context validation: {error:?}"))
@@ -573,11 +581,7 @@ fn accept_remote_block(
     engines: &mut HashMap<[u8; 32], RandomXEngine>,
 ) -> Result<horen_validation::ChainApplyOutcome> {
     let key = randomx_key_for_header(store, genesis, &block.header)?;
-    if !engines.contains_key(&key) {
-        let engine = RandomXEngine::new(&key)
-            .map_err(|error| anyhow::anyhow!("cannot initialize branch RandomX VM: {error:?}"))?;
-        engines.insert(key, engine);
-    }
+    ensure_randomx_engine(engines, key)?;
     let engine = engines.get(&key).context("RandomX VM cache insertion failed")?;
     let outcome = validate_and_store_block_with_derived_context_v2(
         store,
