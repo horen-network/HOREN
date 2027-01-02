@@ -478,7 +478,8 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                         })();
                         match result {
                             Ok(txid) => {
-                                match TransactionMessage { transaction: relay_transaction }.encode() {
+                                let relay_message = TransactionMessage { transaction: relay_transaction };
+                                match relay_message.encode() {
                                     Ok(payload) => match Frame::new(MessageKind::Transaction, payload) {
                                         Ok(frame) => {
                                             if let Err(error) = publish_frame(&mut swarm, &topics.transactions, &frame, &network) {
