@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, Result, bail};
-use horen_consensus::GenesisDescriptorV2;
+use horen_consensus::{deterministic_genesis_id, BlockHeader, GenesisDescriptorV2, HEADER_ENCODED_LEN};
 use horen_network::{MAX_FRAME_PAYLOAD_BYTES, NetworkConfig};
+use horen_validation::{initialize_genesis_state_v2, BlockBody};
 use horen_primitives::{Hash32, NetworkId};
 use libp2p::Multiaddr;
 use serde::Deserialize;
@@ -19,6 +20,9 @@ magic = ""
 genesis_hash = ""
 # Canonical GenesisDescriptorV2::encode() bytes (124 bytes), hexadecimal.
 genesis_descriptor = ""
+# Canonical 170-byte Genesis header and canonical v2 body, hexadecimal.
+genesis_header = ""
+genesis_body = ""
 protocol_version = 1
 
 # Local durable node data. Keep this directory private and backed up.
@@ -40,6 +44,8 @@ pub struct NodeConfig {
     pub magic: String,
     pub genesis_hash: String,
     pub genesis_descriptor: String,
+    pub genesis_header: String,
+    pub genesis_body: String,
     pub protocol_version: u16,
     pub data_dir: PathBuf,
     #[serde(default = "default_listeners")]
@@ -79,6 +85,44 @@ impl NodeConfig {
         let configured_network_id = NetworkId::new(network_id);
         if genesis.network_id() != configured_network_id {
             bail!("genesis descriptor network_id does not match configured network_id");
+        }
+
+        let header_bytes = hex::decode(&self.genesis_header)
+            .context("genesis_header must be hexadecimal canonical header bytes")?;
+        if header_bytes.len() != HEADER_ENCODED_LEN {
+            bail!("genesis_header must contain exactly {HEADER_ENCODED_LEN} bytes");
+        }
+        let header = BlockHeader::decode(&header_bytes)
+            .map_err(|error| anyhow::anyhow!("invalid genesis header: {error:?}"))?;
+
+        let body_bytes = hex::decode(&self.genesis_body)
+            .context("genesis_body must be hexadecimal canonical body bytes")?;
+        if body_bytes.len() > horen_validation::MAX_BLOCK_BODY_BYTES {
+            bail!("genesis_body exceeds the maximum block body size");
+        }
+        let body = BlockBody::decode(&body_bytes)
+            .map_err(|error| anyhow::anyhow!("invalid genesis body: {error:?}"))?;
+        if body.encode().map_err(|error| anyhow::anyhow!("cannot re-encode genesis body: {error:?}"))? != body_bytes {
+            bail!("genesis_body is not in canonical encoding");
+        }
+        let founder_coinbase = body.coinbase().context("genesis body must contain the founder coinbase")?;
+        if founder_coinbase.network_id() != configured_network_id
+            || founder_coinbase.height().get() != 0
+            || founder_coinbase.output_commitments().len() != 1
+            || founder_coinbase.output_commitments()[0] != genesis.founder_recipient_commitment()
+        {
+            bail!("genesis founder coinbase does not match the v2 descriptor");
+        }
+        let initial_state = initialize_genesis_state_v2(&genesis)
+            .map_err(|error| anyhow::anyhow!("cannot derive genesis state: {error:?}"))?;
+        let tx_root = body.transaction_root()
+            .map_err(|error| anyhow::anyhow!("cannot compute genesis transaction root: {error:?}"))?;
+        let state_root = initial_state.state_commitment();
+        let computed_genesis_id = deterministic_genesis_id(
+            &genesis, &header, &body_bytes, tx_root, state_root,
+        ).map_err(|error| anyhow::anyhow!("invalid deterministic genesis: {error:?}"))?;
+        if computed_genesis_id != Hash32::new(genesis_hash) {
+            bail!("configured genesis_hash does not match descriptor, header and body");
         }
 
         let network = NetworkConfig::new(
@@ -166,6 +210,8 @@ mod tests {
             magic: String::new(),
             genesis_hash: String::new(),
             genesis_descriptor: String::new(),
+            genesis_header: String::new(),
+            genesis_body: String::new(),
             protocol_version: 1,
             data_dir: PathBuf::from("./node-data"),
             listen_on: default_listeners(),
