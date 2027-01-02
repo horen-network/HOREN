@@ -124,30 +124,36 @@ mod tests {
         assert!(MAX_SYNC_FRAME_BYTES <= u32::MAX as usize);
     }
 
-    #[tokio::test]
-    async fn codec_round_trips_one_bounded_frame() {
-        let expected = vec![0x5a; FRAME_HEADER_LEN + 17];
-        let mut output = Cursor::new(Vec::new());
-        write_frame(&mut output, expected.clone()).await.unwrap();
+    #[test]
+    fn codec_round_trips_one_bounded_frame() {
+        futures::executor::block_on(async {
+            let expected = vec![0x5a; FRAME_HEADER_LEN + 17];
+            let mut output = Cursor::new(Vec::new());
+            write_frame(&mut output, expected.clone()).await.unwrap();
 
-        let mut input = Cursor::new(output.into_inner());
-        let actual = read_frame(&mut input).await.unwrap();
-        assert_eq!(actual, expected);
+            let mut input = Cursor::new(output.into_inner());
+            let actual = read_frame(&mut input).await.unwrap();
+            assert_eq!(actual, expected);
+        });
     }
 
-    #[tokio::test]
-    async fn codec_rejects_oversized_length_before_allocation() {
-        let mut input = Cursor::new((u32::MAX).to_le_bytes().to_vec());
-        let error = read_frame(&mut input).await.unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    #[test]
+    fn codec_rejects_oversized_length_before_allocation() {
+        futures::executor::block_on(async {
+            let mut input = Cursor::new((u32::MAX).to_le_bytes().to_vec());
+            let error = read_frame(&mut input).await.unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        });
     }
 
-    #[tokio::test]
-    async fn codec_rejects_truncated_frame() {
-        let mut bytes = (40u32).to_le_bytes().to_vec();
-        bytes.extend_from_slice(&[0; 8]);
-        let mut input = Cursor::new(bytes);
-        let error = read_frame(&mut input).await.unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    #[test]
+    fn codec_rejects_truncated_frame() {
+        futures::executor::block_on(async {
+            let mut bytes = (40u32).to_le_bytes().to_vec();
+            bytes.extend_from_slice(&[0; 8]);
+            let mut input = Cursor::new(bytes);
+            let error = read_frame(&mut input).await.unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        });
     }
 }
