@@ -126,3 +126,25 @@ The HOREN consensus profile proposal was prepared after reviewing current upstre
 - **Zcash Halo2** — MIT/Apache-2.0 dual-licensed repository. Reviewed proof-system integration requirements. https://github.com/zcash/halo2
 
 No source code, consensus constants, transaction formats, or cryptographic parameters were imported or copied for this research. The monetary values in the consensus profile document are a proposal, not activated network constants. Any future code reuse requires immutable commit pinning, exact file-level license review, retained notices, hashes, modification records, and security review.
+
+
+## HOREN v0.1 genesis, monetary profile, Merkle roots and local mining (2027-01-02)
+
+The implementation choices in this tranche were informed by current public source and protocol documentation from at least three independent projects:
+
+- **Bitcoin Core** — MIT. Reviewed deterministic chain parameters/genesis identity, target-based proof of work, cumulative chainwork and transaction Merkle commitments. Reference: https://github.com/bitcoin/bitcoin
+- **Monero** — BSD-3-Clause. Reviewed RandomX use, branch-history-dependent consensus inputs, emission arithmetic and privacy transaction validation. Reference: https://github.com/monero-project/monero
+- **Tari** — BSD-3-Clause. Reviewed modular Rust node/miner architecture, RandomX mining and LWMA difficulty design. Reference: https://github.com/tari-project/tari ; https://rfc.tari.com/RFC-0131_Mining
+- **Zcash Foundation Zebra** — repository contains Apache-2.0/MIT components. Reviewed staged validation, persistent branch state and reorganization architecture. Reference: https://github.com/ZcashFoundation/zebra
+
+These projects were used as architectural references only. No source code, consensus constants, wire formats, or cryptographic parameters were copied.
+
+HOREN v0.1 engineering decisions now implemented in source:
+- Monetary profile: 21,000,000 HOREN hard cap; 100,000,000 atomic units per HOREN; founder allocation exactly 10% (2,100,000 HOREN), created once at Genesis and immediately spendable; mining budget 18,900,000 HOREN; initial subsidy 9 HOREN; halving every 1,051,200 blocks; integer-only right-shift reward schedule with final subsidy clamped to the remaining budget. The final issuance block is height 10,334,401 and its exact remaining subsidy is 436,800 atomic units.
+- Genesis descriptor v2 is fixed-width (124 bytes), includes the profile version, network identity, timestamp, initial target, RandomX bootstrap key and public founder recipient commitment; it has no founder vesting fields.
+- Genesis is a deterministic unmined anchor with nonce zero. The v2 Genesis ID is domain-separated BLAKE3 over the descriptor commitment, canonical header, canonical body length and canonical body bytes. Height one is the first RandomX-mined block.
+- RandomX key epoch/delay are 2,048/64 blocks and are defined in the consensus profile crate; the PoW crate re-exports the constants and resolves the key against the candidate branch.
+- The local nonce miner uses the same ProofOfWork interface and target comparison as block validation, with a bounded attempt budget.
+- Transaction Merkle root v2 commits the leaf count. State root v4 uses independent count-committing Merkle sets for nullifiers and output commitments, plus cumulative issuance.
+
+Verification caveat: these changes include authored regression tests, but no Rust compiler/toolchain was available in the execution environment. cargo fmt, cargo check, cargo test, RandomX execution, cross-platform vectors and multi-process network tests have not been run. These changes must not be described as build-verified or public-testnet-ready.
