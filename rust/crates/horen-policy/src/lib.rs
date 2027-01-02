@@ -2,10 +2,10 @@
 
 //! Experimental deterministic owner spending-policy checks.
 //!
-//! This crate does not implement signatures, threshold cryptography, guardian
-//! recovery, or consensus integration. A production node must provide a
-//! reviewed authorization verifier and apply this logic atomically with the
-//! transaction state transition.
+//! This crate implements Ed25519 owner/step-up signatures and owner-held
+//! delayed recovery. It does not implement threshold cryptography or consensus
+//! integration. A production node must bind these proofs to the canonical
+//! transaction and apply policy state atomically with the block transition.
 
 use horen_primitives::{Amount, BlockHeight, Hash32};
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -37,7 +37,10 @@ impl OwnerPolicy {
         if self.recovery_delay_blocks == 0 {
             return Err(SpendError::InvalidRecoveryDelay);
         }
-        if self.owner_verifying_key == self.step_up_verifying_key
+        if self.owner_verifying_key == [0; 32]
+            || self.step_up_verifying_key == [0; 32]
+            || self.recovery_verifying_key == [0; 32]
+            || self.owner_verifying_key == self.step_up_verifying_key
             || self.owner_verifying_key == self.recovery_verifying_key
             || self.step_up_verifying_key == self.recovery_verifying_key
             || VerifyingKey::from_bytes(&self.owner_verifying_key).is_err()
@@ -398,6 +401,17 @@ mod tests {
             owner_proof: owner,
             step_up_proof: step_up,
         }
+    }
+
+    #[test]
+    fn policy_encoding_is_fixed_width_and_commits_all_authority_keys() {
+        let first = policy();
+        let mut second = first;
+        second.recovery_verifying_key = ed25519_dalek::SigningKey::from_bytes(&[31; 32])
+            .verifying_key().to_bytes();
+        assert_eq!(first.encode().len(), 168);
+        assert_ne!(first.commitment(), second.commitment());
+        assert_eq!(first.validate(), Ok(()));
     }
 
     #[test]
