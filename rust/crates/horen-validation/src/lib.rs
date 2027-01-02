@@ -1440,7 +1440,8 @@ mod tests {
     #[test]
     fn v2_branch_acceptance_validates_reward_and_atomically_activates_working_block() {
         let directory = tempfile::tempdir().unwrap();
-        let store = ChainStore::open(directory.path().join("chain.redb")).unwrap();
+        let database_path = directory.path().join("chain.redb");
+        let store = ChainStore::open(&database_path).unwrap();
         let descriptor = GenesisDescriptorV2::new(
             NetworkId::new([4; 16]), 1_800_000_000, PowTarget::new([0xff; 32]),
             [7; 32], Hash32::new([8; 32]),
@@ -1496,6 +1497,13 @@ mod tests {
                 .checked_add(horen_consensus::INITIAL_MINER_SUBSIDY).unwrap()
         );
         assert!(persisted_state.contains_output_commitment(&reward_output));
+        drop(store);
+        let reopened = ChainStore::open(&database_path).unwrap();
+        assert_eq!(reopened.tip().unwrap().unwrap().height, 1);
+        let recovered_state = ChainState::from_storage_entries(
+            reopened.state_entries_at(outcome.hash).unwrap()
+        ).unwrap();
+        assert_eq!(recovered_state.state_commitment(), persisted_state.state_commitment());
     }
 
     #[test]
