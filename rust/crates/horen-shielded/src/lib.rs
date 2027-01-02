@@ -395,6 +395,31 @@ pub fn new_ironwood_coinbase_builder(anchor: Anchor) -> Result<Builder, BuildErr
     Builder::new(BundleType::Coinbase, bundle_version(), coinbase_flags(), anchor)
 }
 
+/// Prepare a local-testnet miner coinbase output for an existing local-only
+/// testnet spending key. The same key may be used for founder and miner notes.
+pub fn prepare_local_testnet_coinbase_for_secret<R: rand::Rng>(
+    prover: &IronwoodProver,
+    secret_key: [u8; 32],
+    amount: Amount,
+    mut rng: R,
+) -> Result<(PendingIronwoodCoinbase, Hash32), ShieldedProverError> {
+    let fvk = testnet_full_viewing_key(secret_key)
+        .ok_or(ShieldedProverError::InvalidLocalFounderKey)?;
+    let address = fvk.address_at(0u32, Scope::External);
+    let mut builder = new_ironwood_coinbase_builder(Anchor::empty_tree())
+        .map_err(|error| ShieldedProverError::Build(format!("{error:?}")))?;
+    builder.add_output(None, address, note_value_from_amount(amount)
+        .map_err(ShieldedProverError::Verification)?, [0u8; 512])
+        .map_err(|error| ShieldedProverError::Build(format!("{error:?}")))?;
+    let pending = prover.prepare_coinbase(builder, &mut rng)?
+        .ok_or(ShieldedProverError::InvalidCoinbaseBuilder)?;
+    let outputs = pending.output_commitments();
+    if outputs.len() != 1 {
+        return Err(ShieldedProverError::InvalidCoinbaseBuilder);
+    }
+    Ok((pending, outputs[0]))
+}
+
 /// Generate a fresh local-only testnet founder key and prepare its real
 /// Ironwood coinbase output. This must never be used for a public/mainnet
 /// founder allocation; it intentionally creates a disposable test key.
@@ -603,6 +628,7 @@ pub enum ShieldedProverError {
     Verification(ShieldedVerifyError),
     InvalidCoinbaseBuilder,
     InvalidAnchor,
+    InvalidLocalFounderKey,
 }
 
 /// A long-lived verifier. Construct once and reuse the verifying key.
