@@ -1247,6 +1247,43 @@ mod tests {
     }
 
     #[test]
+    fn genesis_builder_binds_founder_coinbase_roots_and_descriptor() {
+        let descriptor = GenesisDescriptorV2::new(
+            NetworkId::new([4; 16]),
+            1_800_000_000,
+            PowTarget::new([0xff; 32]),
+            [7; 32],
+            Hash32::new([8; 32]),
+        );
+        let founder_coinbase = CoinbaseTransaction::new(
+            NetworkId::new([4; 16]),
+            BlockHeight::new(0),
+            vec![Hash32::new([8; 32])],
+            vec![1, 2, 3, 4],
+        ).unwrap();
+        let built = build_genesis_v2(
+            &descriptor,
+            founder_coinbase.clone(),
+            &AcceptCoinbase { expected: horen_consensus::FOUNDER_ALLOCATION },
+        ).unwrap();
+
+        assert_eq!(built.header.height(), BlockHeight::new(0));
+        assert_eq!(built.header.nonce(), 0);
+        assert_eq!(built.state.total_issued(), horen_consensus::FOUNDER_ALLOCATION);
+        assert_eq!(built.id, horen_consensus::deterministic_genesis_id(
+            &descriptor,
+            &built.header,
+            &built.body.encode().unwrap(),
+            built.header.transaction_root(),
+            built.header.state_root(),
+        ).unwrap());
+        assert_eq!(
+            build_genesis_v2(&descriptor, founder_coinbase, &RejectCoinbase),
+            Err(GenesisBuildV2Error::InvalidFounderProof)
+        );
+    }
+
+    #[test]
     fn genesis_v2_issues_fixed_ten_percent_founder_allocation_without_vesting() {
         let descriptor = GenesisDescriptorV2::new(
             NetworkId::new([4; 16]),
