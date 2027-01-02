@@ -16,7 +16,7 @@ use horen_consensus::{
     MEDIAN_TIME_WINDOW, WorkError, HOREN_MONETARY_PARAMETERS,
 };
 use horen_consensus::{maximum_coinbase_claim, MonetaryError, MonetaryParameters};
-use horen_primitives::Hash32;
+use horen_primitives::{BlockHeight, Hash32};
 use horen_protocol::{
     ApplyError, ChainState, CoinbaseDecodeError, CoinbaseError, CoinbaseProofVerifier,
     CoinbaseTransaction, DecodeError, IssuanceError, ProofVerifier, ShieldedTransaction,
@@ -465,6 +465,7 @@ pub enum GenesisBuildV2Error {
     InvalidFounderProof,
     Body(BodyError),
     GenesisId(GenesisDescriptorV2Error),
+    GenesisState(GenesisStateError),
 }
 
 /// Build the only permitted v0.1 Genesis block. Genesis is an unmined,
@@ -497,10 +498,7 @@ pub fn build_genesis_v2<V: CoinbaseProofVerifier>(
         .map_err(GenesisBuildV2Error::Body)?;
     let transaction_root = body.transaction_root().map_err(GenesisBuildV2Error::Body)?;
     let state = initialize_genesis_state_v2(descriptor)
-        .map_err(|error| match error {
-            GenesisStateError::DescriptorV2(source) => GenesisBuildV2Error::Descriptor(source),
-            _ => GenesisBuildV2Error::Descriptor(GenesisDescriptorV2Error::InvalidMonetaryProfile),
-        })?;
+        .map_err(GenesisBuildV2Error::GenesisState)?;
     let state_root = state.state_commitment();
     let header = BlockHeader::new(
         descriptor.network_id(),
