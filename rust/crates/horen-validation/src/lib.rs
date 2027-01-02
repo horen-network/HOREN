@@ -1443,7 +1443,7 @@ mod tests {
         let database_path = directory.path().join("chain.redb");
         let store = ChainStore::open(&database_path).unwrap();
         let descriptor = GenesisDescriptorV2::new(
-            NetworkId::new([4; 16]), 1_800_000_000, PowTarget::new([0xff; 32]),
+            NetworkId::new([4; 16]), 1_800_000_000, horen_consensus::INITIAL_POW_TARGET,
             [7; 32], Hash32::new([8; 32]),
         );
         let founder_coinbase = CoinbaseTransaction::new(
@@ -1512,7 +1512,7 @@ mod tests {
         let database_path = directory.path().join("chain.redb");
         let store = ChainStore::open(&database_path).unwrap();
         let descriptor = GenesisDescriptorV2::new(
-            NetworkId::new([4; 16]), 1_800_000_000, PowTarget::new([0xff; 32]),
+            NetworkId::new([4; 16]), 1_800_000_000, horen_consensus::INITIAL_POW_TARGET,
             [7; 32], Hash32::new([8; 32]),
         );
         let founder_coinbase = CoinbaseTransaction::new(
@@ -1592,7 +1592,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = ChainStore::open(directory.path().join("chain.redb")).unwrap();
         let descriptor = GenesisDescriptorV2::new(
-            NetworkId::new([4; 16]), 1_800_000_000, PowTarget::new([0xff; 32]),
+            NetworkId::new([4; 16]), 1_800_000_000, horen_consensus::INITIAL_POW_TARGET,
             [7; 32], Hash32::new([8; 32]),
         );
         let founder_coinbase = CoinbaseTransaction::new(
@@ -1624,7 +1624,7 @@ mod tests {
         let descriptor = GenesisDescriptorV2::new(
             NetworkId::new([1; 16]),
             1_800_000_000,
-            PowTarget::new([0xff; 32]),
+            horen_consensus::INITIAL_POW_TARGET,
             [4; 32],
             Hash32::new([5; 32]),
         );
@@ -1672,7 +1672,7 @@ mod tests {
         let descriptor = GenesisDescriptorV2::new(
             NetworkId::new([4; 16]),
             1_800_000_000,
-            PowTarget::new([0xff; 32]),
+            horen_consensus::INITIAL_POW_TARGET,
             [7; 32],
             Hash32::new([8; 32]),
         );
