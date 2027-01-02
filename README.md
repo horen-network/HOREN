@@ -50,7 +50,7 @@ See [Monetary and PRP Profile v1](docs/architecture/monetary-prp-profile-v1.md) 
 | `legacy/README.md` | Explicit boundary for the Bitcoin-derived C++ tree |
 | `src/`, `test/`, `depends/` | Legacy Bitcoin Core-derived source and build foundation; not an HOREN protocol node |
 | `rust/crates/horen-pow` | Pinned upstream RandomX verifier and delayed branch-relative key schedule |
-| `rust/crates/horen-storage` | Experimental persistent block index, state journal, undo records, and atomic work-based reorg |
+| `rust/crates/horen-storage` | Experimental persistent block index, atomic genesis initialization primitive, state journal, undo records, and work-based reorg |
 | `rust/crates/horen-network` | Bounded P2P codecs and experimental libp2p transport builder; no complete sync engine |
 | `rust/` | Independent Rust workspace; not yet a full node |
 | `tools/horen_spec/`, `tests/horen_spec/` | Manifest validator and regression tests |

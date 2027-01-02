@@ -91,3 +91,10 @@ The NR-4.1/NR-4.2 genesis design draft was prepared after reviewing three indepe
 No source files were imported. The references were consulted as current architecture examples, not as evidence that HOREN's consensus design is complete. Exact upstream revisions were not pinned because no upstream code was copied; if future work proposes source reuse, immutable commits, exact files, hashes, modifications and license review must be recorded first.
 
 NR-4.1/NR-4.2 status: a non-normative genesis construction/bootstrap draft exists at `docs/architecture/genesis-block-bootstrap-adr-v0.1-draft.md`. It recommends binding the canonical descriptor into a genesis payload, validating the configured genesis ID against a locally reconstructed block, and adding a single atomic genesis-initialization storage transaction. It does not select consensus hash/tree rules, genesis PoW semantics, monetary constants, or founder proof construction. No executable genesis initialization was enabled.
+
+
+## Atomic genesis storage primitive (2027-01-02)
+
+- Added `ChainStore::initialize_genesis` as a storage-only operation. It accepts a caller-validated height-zero record and deterministic initial state changes, refuses any non-empty/partially initialized database, and commits the block, state delta, undo baseline, genesis metadata, canonical height-zero index, tip metadata, and initial state in one redb write transaction.
+- Added tests for persisted/reopened genesis state and indexes, rejection of malformed genesis shape, and refusal to replace an already initialized chain. These tests are authored but have not been executed because a Rust toolchain is not available in the current development environment.
+- The API does not validate the descriptor, genesis block ID, RandomX, payload/state roots, or founder proof. Those remain the responsibility of the not-yet-implemented consensus construction and validation path. No upstream code was copied for this storage operation.

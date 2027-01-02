@@ -265,6 +265,86 @@ impl ChainStore {
         Ok(())
     }
 
+    /// Initialize a completely empty database with its already-validated
+    /// genesis block and deterministic initial state in one ACID transaction.
+    ///
+    /// This method performs storage-shape checks only. Consensus, genesis ID,
+    /// PoW, descriptor, body and state-root validation remain the caller's
+    /// responsibility. It refuses to modify any database containing records.
+    pub fn initialize_genesis(
+        &self,
+        block: &BlockRecord,
+        changes: &[StateChange],
+    ) -> Result<(), StorageError> {
+        if block.parent.is_some() || block.height != 0 || block.cumulative_work == [0; 32] {
+            return Err(StorageError(
+                "genesis must be parentless, height zero, and have nonzero cumulative work".into(),
+            ));
+        }
+
+        let encoded_block = encode_block(block)?;
+        let encoded_delta = encode_changes(changes)?;
+        let prior: Vec<(Vec<u8>, Option<Vec<u8>>)> = changes
+            .iter()
+            .map(|change| (change.key.clone(), None))
+            .collect();
+        let encoded_undo = encode_undo(&prior)?;
+        let hash = block.hash.as_bytes();
+
+        let txn = self.db.begin_write().map_err(fail)?;
+        let mut blocks = txn.open_table(BLOCKS).map_err(fail)?;
+        let mut deltas = txn.open_table(DELTAS).map_err(fail)?;
+        let mut undo = txn.open_table(UNDO).map_err(fail)?;
+        let mut canonical = txn.open_table(CANONICAL).map_err(fail)?;
+        let mut state = txn.open_table(STATE).map_err(fail)?;
+        let mut meta = txn.open_table(META).map_err(fail)?;
+
+        // Treat any pre-existing record as a non-empty or partially
+        // initialized database. Never attempt an implicit repair/reset here.
+        let has_existing_records =
+            blocks.iter().map_err(fail)?.next().transpose().map_err(fail)?.is_some()
+            || deltas.iter().map_err(fail)?.next().transpose().map_err(fail)?.is_some()
+            || undo.iter().map_err(fail)?.next().transpose().map_err(fail)?.is_some()
+            || canonical.iter().map_err(fail)?.next().transpose().map_err(fail)?.is_some()
+            || state.iter().map_err(fail)?.next().transpose().map_err(fail)?.is_some()
+            || meta.iter().map_err(fail)?.next().transpose().map_err(fail)?.is_some();
+        if has_existing_records {
+            return Err(StorageError(
+                "cannot initialize genesis: database is not completely empty".into(),
+            ));
+        }
+
+        blocks.insert(hash.as_slice(), encoded_block.as_slice()).map_err(fail)?;
+        deltas.insert(hash.as_slice(), encoded_delta.as_slice()).map_err(fail)?;
+        undo.insert(hash.as_slice(), encoded_undo.as_slice()).map_err(fail)?;
+        canonical
+            .insert(&0u64.to_be_bytes(), hash.as_slice())
+            .map_err(fail)?;
+
+        for change in changes {
+            match &change.value {
+                Some(value) => {
+                    state.insert(change.key.as_slice(), value.as_slice()).map_err(fail)?;
+                }
+                None => {
+                    state.remove(change.key.as_slice()).map_err(fail)?;
+                }
+            }
+        }
+
+        meta.insert(META_GENESIS, hash.as_slice()).map_err(fail)?;
+        meta.insert(META_TIP, hash.as_slice()).map_err(fail)?;
+
+        drop(meta);
+        drop(state);
+        drop(canonical);
+        drop(undo);
+        drop(deltas);
+        drop(blocks);
+        txn.commit().map_err(fail)?;
+        Ok(())
+    }
+
     /// Activate a stored candidate only if its cumulative work strictly
     /// exceeds the current tip. Detach/attach, undo records, state and height
     /// indexes are committed atomically.
@@ -538,6 +618,65 @@ mod tests {
     }
     fn change(key: &[u8], value: Option<&[u8]>) -> StateChange {
         StateChange { key: key.to_vec(), value: value.map(ToOwned::to_owned) }
+    }
+
+    #[test]
+    fn genesis_initialization_commits_block_state_and_indexes_together() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("chain.redb");
+        let genesis = block(41, None, 0, 1);
+
+        {
+            let store = ChainStore::open(&path).unwrap();
+            store
+                .initialize_genesis(
+                    &genesis,
+                    &[
+                        change(b"monetary/issued", Some(b"0")),
+                        change(b"genesis/initialized", Some(b"yes")),
+                    ],
+                )
+                .unwrap();
+
+            assert_eq!(store.tip().unwrap().unwrap().hash, genesis.hash);
+            assert_eq!(store.canonical_hash(0).unwrap(), Some(genesis.hash));
+            assert_eq!(store.get_block(genesis.hash).unwrap(), Some(genesis.clone()));
+            assert_eq!(store.get_state(b"monetary/issued").unwrap(), Some(b"0".to_vec()));
+            assert_eq!(store.get_state(b"genesis/initialized").unwrap(), Some(b"yes".to_vec()));
+        }
+
+        // Reopening observes a complete initialized chain, not a half-written
+        // genesis record or missing canonical metadata.
+        let reopened = ChainStore::open(&path).unwrap();
+        assert_eq!(reopened.tip().unwrap().unwrap().hash, genesis.hash);
+        assert_eq!(reopened.canonical_hash(0).unwrap(), Some(genesis.hash));
+        assert_eq!(
+            reopened.state_entries().unwrap(),
+            vec![
+                (b"genesis/initialized".to_vec(), b"yes".to_vec()),
+                (b"monetary/issued".to_vec(), b"0".to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    fn genesis_initialization_rejects_invalid_or_nonempty_databases() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("chain.redb");
+        let store = ChainStore::open(&path).unwrap();
+
+        let child_shaped = block(51, Some(Hash32::new([50; 32])), 0, 1);
+        assert!(store.initialize_genesis(&child_shaped, &[]).is_err());
+        assert!(store.tip().unwrap().is_none());
+
+        let genesis = block(52, None, 0, 1);
+        store.initialize_genesis(&genesis, &[change(b"root", Some(b"first"))]).unwrap();
+
+        let replacement = block(53, None, 0, 2);
+        assert!(store.initialize_genesis(&replacement, &[change(b"root", Some(b"second"))]).is_err());
+        assert_eq!(store.tip().unwrap().unwrap().hash, genesis.hash);
+        assert_eq!(store.canonical_hash(0).unwrap(), Some(genesis.hash));
+        assert_eq!(store.get_state(b"root").unwrap(), Some(b"first".to_vec()));
     }
 
     #[test]

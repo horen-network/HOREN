@@ -120,7 +120,7 @@ The current `insert_block` and `activate_tip` operations are separate transactio
 - chain tip metadata;
 - the initial state entries.
 
-A crash must leave either a completely uninitialized database or a completely initialized genesis database. A half-initialized database must be detected and fail closed. This requires a dedicated storage API and crash/reopen tests; calling the two existing methods in sequence is not sufficient.
+A crash must leave either a completely uninitialized database or a completely initialized genesis database. A half-initialized database must be detected and fail closed. The storage layer now exposes `ChainStore::initialize_genesis`, which writes the block, delta, undo baseline, genesis metadata, canonical height-zero index, tip metadata, and initial state in one redb write transaction. It rejects any database that is not completely empty. The caller must still validate the genesis consensus data before invoking it. Crash/reopen and refusal-on-existing-data tests have been added, but they have not yet been executed in this environment.
 
 ## 6. Required deterministic vectors
 
@@ -147,7 +147,7 @@ Until the above decisions are frozen:
 - do not reset a non-empty database to recover from mismatch;
 - do not mark the node as synchronized or ready for mining.
 
-NR-4.1 is therefore **drafted, not specified**. NR-4.2 is **architecturally designed, not implemented**. The production proof-verifier blockers remain independent and still prevent safe block-body acceptance.
+NR-4.1 is therefore **drafted, not specified**. NR-4.2's **atomic storage primitive is implemented**, but end-to-end genesis construction, consensus validation, startup initialization, and crash testing remain incomplete. The production proof-verifier blockers remain independent and still prevent safe block-body acceptance.
 
 ## 8. Open-source architecture research
 
