@@ -37,6 +37,13 @@ where
 
     let mut frame = vec![0u8; length];
     io.read_exact(&mut frame).await?;
+    let mut trailing = [0u8; 1];
+    if io.read(&mut trailing).await? != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "trailing bytes after HOREN sync frame",
+        ));
+    }
     Ok(frame)
 }
 
