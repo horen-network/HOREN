@@ -13,7 +13,9 @@ use orchard::{
     bundle::{Authorization, Authorized, BatchError, BatchValidator, Bundle, BundleVersion, Flags, TxVersion},
     builder::{BuildError, Builder, BundleType, InProgress, Unproven, Unauthorized},
     circuit::{OrchardCircuitVersion, ProvingKey, VerifyingKey},
-    keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
+    keys::{FullViewingKey, IncomingViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
+    note::Note,
+    address::Address,
     tree::{Anchor, MerkleHashOrchard, MerklePath},
     note::NoteVersion,
     value::NoteValue,
@@ -291,6 +293,42 @@ pub fn canonical_bundle_effects<T: Authorization<Anchor = Anchor>>(
 
 /// Extract the ordered public nullifier and output-commitment lists. HOREN
 /// requires the envelope lists to match these exactly, not merely as sets.
+/// A note recovered by trial decryption of a canonical Ironwood bundle.
+#[derive(Clone, Debug)]
+pub struct DecryptedOutput {
+    pub action_index: usize,
+    pub note: Note,
+    pub recipient: Address,
+    pub memo: [u8; 512],
+}
+
+/// Trial-decrypt every action output for the supplied incoming viewing keys.
+/// Unknown notes are omitted; malformed bundle encodings fail closed.
+pub fn decrypt_ironwood_outputs(
+    bundle_bytes: &[u8],
+    incoming_viewing_keys: &[IncomingViewingKey],
+) -> Result<Vec<DecryptedOutput>, ShieldedVerifyError> {
+    let bundle = decode_ironwood_bundle(bundle_bytes)?;
+    Ok(bundle.decrypt_outputs_with_keys(incoming_viewing_keys)
+        .into_iter()
+        .map(|(action_index, _ivk, note, recipient, memo)| DecryptedOutput {
+            action_index, note, recipient, memo,
+        })
+        .collect())
+}
+
+/// Derive the canonical nullifier for a decrypted note using its full viewing
+/// key. The caller must persist the nullifier and note position in its wallet.
+pub fn derive_note_nullifier(note: &Note, full_viewing_key: &FullViewingKey) -> Hash32 {
+    Hash32::new(note.nullifier(full_viewing_key).to_bytes())
+}
+
+/// Recover the full viewing key for a locally stored testnet spending key.
+pub fn testnet_full_viewing_key(secret_key: [u8; 32]) -> Option<FullViewingKey> {
+    Option::<SpendingKey>::from(SpendingKey::from_bytes(secret_key))
+        .map(|spending_key| (&spending_key).into())
+}
+
 pub fn bundle_public_effects(
     bundle: &Bundle<Authorized, i64>,
 ) -> (Vec<Hash32>, Vec<Hash32>) {
@@ -710,6 +748,26 @@ pub enum ShieldedVerifyError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_testnet_coinbase_can_be_scanned_with_its_incoming_viewing_key() {
+        let amount = Amount::from_units(210_000_000_000_000);
+        let network = NetworkId::new([0x33; 16]);
+        let genesis_commitment = Hash32::new([0x44; 32]);
+        let prover = IronwoodProver::new();
+        let mut rng = rand::rng();
+        let (secret_key, pending, _output) =
+            create_local_testnet_founder(&prover, amount, &mut rng).unwrap();
+        let proof = prover.prove_prepared_coinbase(
+            pending, network, genesis_commitment, BlockHeight::new(0), amount, &mut rng,
+        ).unwrap();
+        let fvk = testnet_full_viewing_key(secret_key).unwrap();
+        let ivk = fvk.to_ivk(Scope::External);
+        let notes = decrypt_ironwood_outputs(&proof, &[ivk]).unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].note.value(), NoteValue::from_raw(amount.units() as u64));
+        let _nullifier = derive_note_nullifier(&notes[0].note, &fvk);
+    }
 
     #[test]
     fn local_testnet_coinbase_proves_and_verifies_real_ironwood_value_conservation() {
