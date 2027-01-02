@@ -7,10 +7,12 @@
 //! redistribution plans from an existing coin pool. It deliberately cannot
 //! activate PRP or mutate consensus state. PRP remains disabled.
 
-use affinidi_bbs::{proof_verify_with_nym, Ciphersuite, Proof, Pseudonym, PublicKey};
+use affinidi_bbs::{blind_sign_with_nym, blind_verify_with_nym, nym_commit, proof_gen_with_nym, proof_verify_with_nym, sk_to_pk, Ciphersuite, Proof, Pseudonym, PublicKey, Scalar, SecretKey, Signature};
+use zeroize::Zeroizing;
 use drand::{Beacon, ChainHash, ChainInfo, Verifier};
 use horen_primitives::Hash32;
 use std::collections::HashSet;
+use rand::Rng;
 
 pub const PRP_ENABLED: bool = false;
 pub const MAX_PRP_PARTICIPANTS: usize = 1_000_000;
@@ -27,6 +29,8 @@ pub enum PrpError {
     WrongBeaconRound,
     InvalidIssuerKey,
     InvalidCredential,
+    CredentialIssuanceFailed,
+    CredentialNotIssued,
     DuplicateParticipant,
     DuplicatePayoutCommitment,
     EmptySnapshot,
@@ -150,6 +154,175 @@ impl VerifiedParticipant {
     pub const fn payout_commitment(&self) -> Hash32 { self.payout_commitment }
 }
 
+#[derive(Clone, Debug)]
+pub struct CredentialRequest {
+    pub epoch_id: [u8; 32],
+    pub payout_commitment: Hash32,
+    pub commitment_with_proof: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CredentialIssue {
+    pub epoch_id: [u8; 32],
+    pub payout_commitment: Hash32,
+    pub signature_bytes: Vec<u8>,
+}
+
+/// Holder-side BBS+ credential state. Secret scalars are zeroized on drop.
+pub struct CredentialHolder {
+    epoch_id: [u8; 32],
+    payout_commitment: Hash32,
+    prover_nym: Zeroizing<Scalar>,
+    secret_prover_blind: Zeroizing<Scalar>,
+    commitment_with_proof: Vec<u8>,
+    signature: Option<Signature>,
+}
+
+impl CredentialHolder {
+    pub fn new(epoch_id: [u8; 32], payout_commitment: Hash32) -> Result<Self, PrpError> {
+        if payout_commitment == Hash32::new([0; 32]) {
+            return Err(PrpError::InvalidCredential);
+        }
+        let mut rng = rand::rng();
+        let prover_nym = random_nonzero_scalar(&mut rng)?;
+        let committed_messages: [&[u8]; 1] = [payout_commitment.as_bytes()];
+        let (commitment_with_proof, secret_prover_blind) =
+            nym_commit(prover_nym, &committed_messages, Ciphersuite::Bls12381Sha256)
+                .map_err(|_| PrpError::CredentialIssuanceFailed)?;
+        Ok(Self {
+            epoch_id,
+            payout_commitment,
+            prover_nym: Zeroizing::new(prover_nym),
+            secret_prover_blind: Zeroizing::new(secret_prover_blind),
+            commitment_with_proof,
+            signature: None,
+        })
+    }
+
+    pub fn request(&self) -> CredentialRequest {
+        CredentialRequest {
+            epoch_id: self.epoch_id,
+            payout_commitment: self.payout_commitment,
+            commitment_with_proof: self.commitment_with_proof.clone(),
+        }
+    }
+
+    pub fn finalize(&mut self, issuer_key: &PublicKey, issue: CredentialIssue) -> Result<(), PrpError> {
+        if issue.epoch_id != self.epoch_id || issue.payout_commitment != self.payout_commitment {
+            return Err(PrpError::InvalidCredential);
+        }
+        let signature = Signature::from_bytes(&issue.signature_bytes)
+            .map_err(|_| PrpError::InvalidCredential)?;
+        let signer_entropy = signer_nym_entropy(issuer_key, self.epoch_id)?;
+        let epoch = self.epoch_id;
+        let signer_messages: [&[u8]; 2] = [ELIGIBILITY_MESSAGE, &epoch];
+        let committed_messages: [&[u8]; 1] = [self.payout_commitment.as_bytes()];
+        let valid = blind_verify_with_nym(
+            issuer_key, &signature, CREDENTIAL_HEADER, &signer_messages,
+            &committed_messages, *self.prover_nym, signer_entropy,
+            *self.secret_prover_blind, Ciphersuite::Bls12381Sha256,
+        ).map_err(|_| PrpError::InvalidCredential)?;
+        if !valid { return Err(PrpError::InvalidCredential); }
+        self.signature = Some(signature);
+        Ok(())
+    }
+
+    pub fn present(
+        &self,
+        issuer_key: &PublicKey,
+        snapshot: &PrpSnapshot,
+    ) -> Result<CredentialPresentation, PrpError> {
+        if snapshot.epoch_id != self.epoch_id {
+            return Err(PrpError::InvalidSnapshot);
+        }
+        let signature = self.signature.as_ref().ok_or(PrpError::CredentialNotIssued)?;
+        let signer_entropy = signer_nym_entropy(issuer_key, self.epoch_id)?;
+        let nym_secret = *self.prover_nym + signer_entropy;
+        let epoch = self.epoch_id;
+        let signer_messages: [&[u8]; 2] = [ELIGIBILITY_MESSAGE, &epoch];
+        let committed_messages: [&[u8]; 1] = [self.payout_commitment.as_bytes()];
+        let context_id = pseudonym_context(snapshot.network_id, snapshot.epoch_id);
+        let presentation_header = presentation_header(snapshot, self.payout_commitment);
+        let (proof, pseudonym) = proof_gen_with_nym(
+            issuer_key, signature, CREDENTIAL_HEADER, &presentation_header,
+            nym_secret, &context_id, &signer_messages, &[0, 1],
+            &committed_messages, &[0], *self.secret_prover_blind,
+            Ciphersuite::Bls12381Sha256,
+        ).map_err(|_| PrpError::InvalidCredential)?;
+        Ok(CredentialPresentation {
+            proof_bytes: proof.to_bytes().to_vec(),
+            pseudonym_bytes: pseudonym.to_bytes().to_vec(),
+            epoch_id: self.epoch_id,
+            payout_commitment: self.payout_commitment,
+        })
+    }
+}
+
+/// Issuer-side blind signer. Its private key is held outside the node process.
+/// This is a single-key prototype, not a decentralized issuer committee.
+pub struct CredentialIssuer {
+    secret_key: SecretKey,
+    public_key: PublicKey,
+}
+
+impl CredentialIssuer {
+    pub fn from_secret_key_bytes(bytes: &[u8; 32]) -> Result<Self, PrpError> {
+        let secret_key = SecretKey::from_bytes(bytes).map_err(|_| PrpError::InvalidIssuerKey)?;
+        let public_key = sk_to_pk(&secret_key);
+        Ok(Self { secret_key, public_key })
+    }
+
+    pub fn public_key(&self) -> &PublicKey { &self.public_key }
+    pub fn public_key_bytes(&self) -> [u8; 96] { self.public_key.to_bytes() }
+
+    pub fn issue(&self, request: &CredentialRequest) -> Result<CredentialIssue, PrpError> {
+        if request.payout_commitment == Hash32::new([0; 32])
+            || request.commitment_with_proof.len() != 176
+        {
+            return Err(PrpError::InvalidCredential);
+        }
+        let signer_entropy = signer_nym_entropy(&self.public_key, request.epoch_id)?;
+        let epoch = request.epoch_id;
+        let signer_messages: [&[u8]; 2] = [ELIGIBILITY_MESSAGE, &epoch];
+        let signature = blind_sign_with_nym(
+            &self.secret_key, &self.public_key, &request.commitment_with_proof,
+            signer_entropy, CREDENTIAL_HEADER, &signer_messages,
+            Ciphersuite::Bls12381Sha256,
+        ).map_err(|_| PrpError::CredentialIssuanceFailed)?;
+        Ok(CredentialIssue {
+            epoch_id: request.epoch_id,
+            payout_commitment: request.payout_commitment,
+            signature_bytes: signature.to_bytes().to_vec(),
+        })
+    }
+}
+
+fn random_nonzero_scalar<R: Rng>(rng: &mut R) -> Result<Scalar, PrpError> {
+    for _ in 0..128 {
+        let mut bytes = [0u8; 32];
+        rng.fill(&mut bytes);
+        if let Ok(scalar) = affinidi_bbs::hash::scalar_from_bytes(&bytes) {
+            if scalar != Scalar::ZERO { return Ok(scalar); }
+        }
+    }
+    Err(PrpError::CredentialIssuanceFailed)
+}
+
+fn signer_nym_entropy(issuer_key: &PublicKey, epoch_id: [u8; 32]) -> Result<Scalar, PrpError> {
+    for counter in 0u32..128 {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"HOREN_PRP_SIGNER_NYM_ENTROPY_V1");
+        hasher.update(&issuer_key.to_bytes());
+        hasher.update(&epoch_id);
+        hasher.update(&counter.to_le_bytes());
+        let bytes = *hasher.finalize().as_bytes();
+        if let Ok(scalar) = affinidi_bbs::hash::scalar_from_bytes(&bytes) {
+            if scalar != Scalar::ZERO { return Ok(scalar); }
+        }
+    }
+    Err(PrpError::CredentialIssuanceFailed)
+}
+
 pub struct PrpVerifier {
     network_id: [u8; 16],
     issuer_key: PublicKey,
@@ -179,59 +352,10 @@ impl PrpVerifier {
         snapshot: &PrpSnapshot,
         presentation: &CredentialPresentation,
     ) -> Result<VerifiedParticipant, PrpError> {
-        if snapshot.network_id != self.network_id || presentation.epoch_id != snapshot.epoch_id {
+        if snapshot.network_id != self.network_id {
             return Err(PrpError::InvalidSnapshot);
         }
-        if presentation.proof_bytes.is_empty() || presentation.proof_bytes.len() > 16 * 1024
-            || presentation.pseudonym_bytes.len() != 48
-        {
-            return Err(PrpError::CredentialProofTooLarge);
-        }
-        if presentation.payout_commitment == Hash32::new([0; 32]) {
-            return Err(PrpError::InvalidCredential);
-        }
-        let proof = Proof::from_bytes(&presentation.proof_bytes);
-        let pseudonym_bytes: &[u8; 48] = presentation.pseudonym_bytes.as_slice().try_into()
-            .map_err(|_| PrpError::InvalidCredential)?;
-        let pseudonym = Pseudonym::from_bytes(pseudonym_bytes)
-            .map_err(|_| PrpError::InvalidCredential)?;
-
-        let eligibility = ELIGIBILITY_MESSAGE;
-        let epoch = snapshot.epoch_id;
-        let disclosed_messages: [&[u8]; 2] = [eligibility, &epoch];
-        let disclosed_indexes = [0usize, 1usize];
-        let disclosed_committed_messages: [&[u8]; 1] = [presentation.payout_commitment.as_bytes()];
-        let disclosed_committed_indexes = [0usize];
-
-        let context_id = pseudonym_context(self.network_id, snapshot.epoch_id);
-        let presentation_header = presentation_header(snapshot, presentation.payout_commitment);
-        let valid = proof_verify_with_nym(
-            &self.issuer_key,
-            &proof,
-            CREDENTIAL_HEADER,
-            &presentation_header,
-            &pseudonym,
-            &context_id,
-            2,
-            &disclosed_messages,
-            &disclosed_indexes,
-            &disclosed_committed_messages,
-            &disclosed_committed_indexes,
-            Ciphersuite::Bls12381Sha256,
-        ).map_err(|_| PrpError::InvalidCredential)?;
-
-        if !valid {
-            return Err(PrpError::InvalidCredential);
-        }
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(b"HOREN_PRP_EPOCH_NULLIFIER_V1");
-        hasher.update(&self.network_id);
-        hasher.update(&snapshot.epoch_id);
-        hasher.update(&pseudonym.to_bytes());
-        Ok(VerifiedParticipant {
-            nullifier: Hash32::new(*hasher.finalize().as_bytes()),
-            payout_commitment: presentation.payout_commitment,
-        })
+        verify_participant_with_issuer(&self.issuer_key, self.network_id, snapshot, presentation)
     }
 
     pub fn verify_beacon(
@@ -263,6 +387,53 @@ impl PrpVerifier {
         }
         compute_distribution(snapshot, randomness, participants)
     }
+}
+
+fn verify_participant_with_issuer(
+    issuer_key: &PublicKey,
+    network_id: [u8; 16],
+    snapshot: &PrpSnapshot,
+    presentation: &CredentialPresentation,
+) -> Result<VerifiedParticipant, PrpError> {
+    if presentation.epoch_id != snapshot.epoch_id {
+        return Err(PrpError::InvalidSnapshot);
+    }
+    if presentation.proof_bytes.is_empty() || presentation.proof_bytes.len() > 16 * 1024
+        || presentation.pseudonym_bytes.len() != 48
+    {
+        return Err(PrpError::CredentialProofTooLarge);
+    }
+    if presentation.payout_commitment == Hash32::new([0; 32]) {
+        return Err(PrpError::InvalidCredential);
+    }
+    let proof = Proof::from_bytes(&presentation.proof_bytes);
+    let pseudonym_bytes: &[u8; 48] = presentation.pseudonym_bytes.as_slice().try_into()
+        .map_err(|_| PrpError::InvalidCredential)?;
+    let pseudonym = Pseudonym::from_bytes(pseudonym_bytes)
+        .map_err(|_| PrpError::InvalidCredential)?;
+    let epoch = snapshot.epoch_id;
+    let disclosed_messages: [&[u8]; 2] = [ELIGIBILITY_MESSAGE, &epoch];
+    let disclosed_indexes = [0usize, 1usize];
+    let disclosed_committed_messages: [&[u8]; 1] = [presentation.payout_commitment.as_bytes()];
+    let disclosed_committed_indexes = [0usize];
+    let context_id = pseudonym_context(network_id, snapshot.epoch_id);
+    let presentation_header = presentation_header(snapshot, presentation.payout_commitment);
+    let valid = proof_verify_with_nym(
+        issuer_key, &proof, CREDENTIAL_HEADER, &presentation_header, &pseudonym,
+        &context_id, 2, &disclosed_messages, &disclosed_indexes,
+        &disclosed_committed_messages, &disclosed_committed_indexes,
+        Ciphersuite::Bls12381Sha256,
+    ).map_err(|_| PrpError::InvalidCredential)?;
+    if !valid { return Err(PrpError::InvalidCredential); }
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"HOREN_PRP_EPOCH_NULLIFIER_V1");
+    hasher.update(&network_id);
+    hasher.update(&snapshot.epoch_id);
+    hasher.update(&pseudonym.to_bytes());
+    Ok(VerifiedParticipant {
+        nullifier: Hash32::new(*hasher.finalize().as_bytes()),
+        payout_commitment: presentation.payout_commitment,
+    })
 }
 
 fn pseudonym_context(network_id: [u8; 16], epoch_id: [u8; 32]) -> Vec<u8> {
@@ -405,6 +576,45 @@ mod tests {
 
     fn randomness() -> VerifiedRandomness {
         VerifiedRandomness { chain_hash: [4; 32], round: 500, randomness: [5; 32] }
+    }
+
+    #[test]
+    fn blind_bbs_credential_issuance_and_epoch_presentation_round_trip() {
+        let mut secret_bytes = [0u8; 32];
+        secret_bytes[31] = 7;
+        let issuer = CredentialIssuer::from_secret_key_bytes(&secret_bytes).unwrap();
+        let epoch_id = [7u8; 32];
+        let payout_commitment = Hash32::new([8; 32]);
+        let mut holder = CredentialHolder::new(epoch_id, payout_commitment).unwrap();
+        let request = holder.request();
+        assert_eq!(request.commitment_with_proof.len(), 176);
+        let issue = issuer.issue(&request).unwrap();
+        holder.finalize(issuer.public_key(), issue).unwrap();
+        let snapshot = PrpSnapshot {
+            network_id: [1; 16],
+            epoch_id,
+            snapshot_root: Hash32::new([2; 32]),
+            beacon_round: 500,
+            pool_amount: 100,
+            available_balance: 100,
+            winner_count: 1,
+        };
+        let presentation = holder.present(issuer.public_key(), &snapshot).unwrap();
+        let verified = verify_participant_with_issuer(
+            issuer.public_key(), snapshot.network_id, &snapshot, &presentation,
+        ).unwrap();
+        let verified_again = verify_participant_with_issuer(
+            issuer.public_key(), snapshot.network_id, &snapshot, &presentation,
+        ).unwrap();
+        assert_eq!(verified, verified_again);
+        let mut wrong_snapshot = snapshot;
+        wrong_snapshot.snapshot_root = Hash32::new([9; 32]);
+        assert_eq!(
+            verify_participant_with_issuer(
+                issuer.public_key(), wrong_snapshot.network_id, &wrong_snapshot, &presentation,
+            ),
+            Err(PrpError::InvalidCredential)
+        );
     }
 
     #[test]
