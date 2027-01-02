@@ -318,6 +318,25 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                                                     &block, expected_hash, now, &mut randomx_engines,
                                                 ) {
                                                     Ok(outcome) => {
+                                                        if outcome.activated {
+                                                            let confirmed: Vec<Hash32> = block.body.transactions()
+                                                                .iter()
+                                                                .filter_map(|transaction| Mempool::transaction_id(transaction).ok())
+                                                                .collect();
+                                                            let removed = mempool.remove_confirmed(&confirmed);
+                                                            let canonical_tip = chain_store.tip()?.context("canonical tip missing after block activation")?;
+                                                            let canonical_height = canonical_tip.height.checked_add(1)
+                                                                .context("canonical height overflow after block activation")?;
+                                                            let canonical_state = ChainState::from_storage_entries(
+                                                                chain_store.state_entries_at(canonical_tip.hash)?,
+                                                            ).map_err(|error| anyhow::anyhow!("canonical state decode failed after block activation: {error:?}"))?;
+                                                            let context = AdmissionContext::from_chain_state(
+                                                                network.network_id(), canonical_height, &canonical_state,
+                                                            );
+                                                            let summary = mempool.revalidate_after_reorg(context, &shielded_verifier);
+                                                            info!(removed_confirmed = removed, retained = summary.retained, dropped = summary.dropped,
+                                                                "reconciled mempool against newly activated canonical branch");
+                                                        }
                                                         pending_headers.get_mut(&peer).expect("pending header queue exists").pop_front();
                                                         last_sync_hash.insert(peer.clone(), outcome.hash);
                                                         info!(

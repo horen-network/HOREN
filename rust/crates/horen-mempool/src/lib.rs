@@ -248,7 +248,7 @@ impl Mempool {
         self.total_bytes = 0;
         let mut summary = RevalidationSummary { examined: previous.len(), retained: 0, dropped: 0 };
         for entry in previous {
-            if self.admit(entry.transaction, entry.peer, context, verifier).is_ok() {
+            if self.admit(entry.transaction, entry.peer, context.clone(), verifier).is_ok() {
                 summary.retained += 1;
             } else {
                 summary.dropped += 1;
