@@ -40,6 +40,9 @@ impl OwnerPolicy {
         if self.owner_verifying_key == [0; 32]
             || self.step_up_verifying_key == [0; 32]
             || self.recovery_verifying_key == [0; 32]
+            || self.owner_verifying_key == self.step_up_verifying_key
+            || self.owner_verifying_key == self.recovery_verifying_key
+            || self.step_up_verifying_key == self.recovery_verifying_key
         {
             return Err(SpendError::InvalidAuthorityKey);
         }
@@ -126,6 +129,7 @@ pub struct RecoveryRequest {
     pub new_owner_verifying_key: [u8; 32],
     pub new_step_up_verifying_key: [u8; 32],
     pub new_recovery_verifying_key: [u8; 32],
+    pub requested_at_height: BlockHeight,
     pub activation_height: BlockHeight,
 }
 
@@ -137,6 +141,7 @@ pub fn recovery_authorization_message(policy: &OwnerPolicy, request: &RecoveryRe
     message.extend_from_slice(&request.new_owner_verifying_key);
     message.extend_from_slice(&request.new_step_up_verifying_key);
     message.extend_from_slice(&request.new_recovery_verifying_key);
+    message.extend_from_slice(&request.requested_at_height.get().to_le_bytes());
     message.extend_from_slice(&request.activation_height.get().to_le_bytes());
     message
 }
@@ -151,7 +156,10 @@ pub fn apply_recovery(
     if request.policy_version != policy.version {
         return Err(SpendError::StalePolicyVersion);
     }
-    let earliest = current_height.get().checked_add(policy.recovery_delay_blocks)
+    if request.requested_at_height > current_height {
+        return Err(SpendError::InvalidRecoveryRequestHeight);
+    }
+    let earliest = request.requested_at_height.get().checked_add(policy.recovery_delay_blocks)
         .ok_or(SpendError::AmountOverflow)?;
     if request.activation_height.get() < earliest {
         return Err(SpendError::RecoveryDelayNotSatisfied);
@@ -159,6 +167,9 @@ pub fn apply_recovery(
     if request.new_owner_verifying_key == [0; 32]
         || request.new_step_up_verifying_key == [0; 32]
         || request.new_recovery_verifying_key == [0; 32]
+        || request.new_owner_verifying_key == request.new_step_up_verifying_key
+        || request.new_owner_verifying_key == request.new_recovery_verifying_key
+        || request.new_step_up_verifying_key == request.new_recovery_verifying_key
     {
         return Err(SpendError::InvalidAuthorityKey);
     }
@@ -327,6 +338,7 @@ pub enum SpendError {
     RecoveryDelayNotSatisfied,
     InvalidRecoveryAuthorization,
     RecoveryPending,
+    InvalidRecoveryRequestHeight,
 }
 
 #[cfg(test)]
@@ -380,7 +392,7 @@ mod tests {
         }
     }
 
-    fn auth(owner: &'static [u8], step_up: &'static [u8]) -> SpendAuthorization<'static> {
+    fn auth<'a>(owner: &'a [u8], step_up: &'a [u8]) -> SpendAuthorization<'a> {
         SpendAuthorization {
             owner_proof: owner,
             step_up_proof: step_up,
@@ -398,11 +410,13 @@ mod tests {
         let request = request(60, 12);
         let owner_signature = owner.sign(&owner_authorization_message(&configured, &request));
         let step_signature = step_up.sign(&step_up_authorization_message(&configured, &request));
+        let owner_bytes = owner_signature.to_bytes();
+        let step_bytes = step_signature.to_bytes();
         let mut state = OwnerSpendState::default();
         assert_eq!(
             apply_spend(
                 &mut state, &configured, request,
-                auth(&owner_signature.to_bytes(), &step_signature.to_bytes()),
+                auth(&owner_bytes, &step_bytes),
                 &Ed25519AuthorizationVerifier,
             ),
             Ok(())
@@ -410,7 +424,7 @@ mod tests {
         let mut changed_request = request;
         changed_request.transaction_sighash = Hash32::new([9; 32]);
         assert!(!Ed25519AuthorizationVerifier.verify_owner(
-            &configured, &changed_request, &owner_signature.to_bytes()
+            &configured, &changed_request, &owner_bytes
         ));
     }
 
@@ -425,12 +439,13 @@ mod tests {
             new_owner_verifying_key: [21; 32],
             new_step_up_verifying_key: [22; 32],
             new_recovery_verifying_key: [23; 32],
+            requested_at_height: BlockHeight::new(19),
             activation_height: BlockHeight::new(120),
         };
         let signature = recovery.sign(&recovery_authorization_message(&configured, &request));
         assert_eq!(
             apply_recovery(&configured, BlockHeight::new(19), request, &signature.to_bytes()),
-            Err(SpendError::RecoveryDelayNotSatisfied)
+            Err(SpendError::RecoveryPending)
         );
         assert_eq!(
             apply_recovery(&configured, BlockHeight::new(120), request, &signature.to_bytes())
