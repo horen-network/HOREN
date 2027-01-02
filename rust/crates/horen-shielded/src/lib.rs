@@ -59,6 +59,11 @@ pub fn orchard_tree_size(encoded_frontier: &[u8]) -> Result<u64, OrchardTreeErro
     Ok(decode_orchard_frontier(encoded_frontier)?.tree_size())
 }
 
+pub fn empty_orchard_anchor() -> Hash32 {
+    orchard_tree_root(&empty_orchard_frontier())
+        .expect("the canonical empty Orchard frontier is valid")
+}
+
 fn encode_orchard_frontier(
     frontier: &Frontier<orchard::tree::MerkleHashOrchard, ORCHARD_TREE_DEPTH>,
 ) -> Vec<u8> {
