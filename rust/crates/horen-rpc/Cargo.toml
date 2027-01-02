@@ -1,0 +1,19 @@
+[package]
+name = "horen-rpc"
+version = "0.1.0"
+description = "Authenticated local HTTP API for HOREN node status, mempool and transaction submission"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = "1"
+axum = "=0.8.4"
+hex = "0.4"
+horen-primitives = { path = "../horen-primitives" }
+horen-protocol = { path = "../horen-protocol" }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "net", "sync"] }
+
+[lints]
+workspace = true

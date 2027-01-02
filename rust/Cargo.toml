@@ -13,6 +13,7 @@ members = [
     "crates/horen-node",
     "crates/horen-wallet",
     "crates/horen-mempool",
+    "crates/horen-rpc",
 ]
 
 [workspace.package]

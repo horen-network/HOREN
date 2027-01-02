@@ -17,6 +17,7 @@ futures = "0.3"
 hex = "0.4"
 horen-network = { path = "../horen-network" }
 horen-mempool = { path = "../horen-mempool" }
+horen-rpc = { path = "../horen-rpc" }
 blake3 = "=1.8.9"
 horen-consensus = { path = "../horen-consensus" }
 horen-primitives = { path = "../horen-primitives" }

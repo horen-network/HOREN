@@ -15,10 +15,11 @@ use horen_protocol::ChainState;
 use horen_network::{
     BlockMessage, Frame, GetBlockRequest, GetHeadersRequest, HeaderBatch, HorenTopics,
     HorenBehaviour, MessageKind, NetworkConfig, RejectMessage, TransactionMessage,
-    MAX_HEADERS_PER_MESSAGE, MAX_LOCATOR_ITEMS, build_swarm,
+    MAX_HEADERS_PER_MESSAGE, MAX_LOCATOR_ITEMS, build_swarm, publish_frame,
 };
 use horen_primitives::Hash32;
 use horen_mempool::{AdmissionContext, Mempool, MempoolConfig};
+use horen_rpc::{RpcCommand, RpcMempool, RpcStatus};
 use horen_storage::ChainStore;
 use libp2p::{
     gossipsub, identify,
@@ -28,6 +29,7 @@ use libp2p::{
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    net::SocketAddr,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tracing::{debug, info, warn};
@@ -148,6 +150,14 @@ pub async fn run(config: NodeConfig) -> Result<()> {
     let mut randomx_engines = HashMap::<[u8; 32], RandomXEngine>::new();
     let mut mempool = Mempool::new(MempoolConfig::default())
         .map_err(|error| anyhow::anyhow!("invalid local mempool configuration: {error:?}"))?;
+    let (rpc_sender, mut rpc_receiver) = tokio::sync::mpsc::channel(64);
+    let rpc_bind: SocketAddr = std::env::var("HOREN_RPC_BIND")
+        .unwrap_or_else(|_| "127.0.0.1:30332".to_owned())
+        .parse()
+        .context("HOREN_RPC_BIND must be a socket address")?;
+    let rpc_token = std::env::var("HOREN_RPC_TOKEN").ok();
+    let mut rpc_task = tokio::spawn(horen_rpc::serve(rpc_bind, rpc_token, rpc_sender));
+    info!(%rpc_bind, "HOREN HTTP RPC listener starting");
 
     loop {
         tokio::select! {
@@ -451,6 +461,74 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                     bootstrap_retry.insert(key, (attempt.saturating_add(1), now));
                 }
             }
+            Some(command) = rpc_receiver.recv() => {
+                match command {
+                    RpcCommand::Submit { transaction, reply } => {
+                        let relay_transaction = transaction.clone();
+                        let result = (|| -> Result<Hash32> {
+                            let tip = chain_store.tip()?.context("canonical chain has no tip")?;
+                            let next_height = tip.height.checked_add(1)
+                                .context("canonical height overflow during RPC submission")?;
+                            let state = ChainState::from_storage_entries(chain_store.state_entries_at(tip.hash)?)
+                                .map_err(|error| anyhow::anyhow!("canonical state decode failed: {error:?}"))?;
+                            let context = AdmissionContext::from_chain_state(network.network_id(), next_height, &state);
+                            let local_peer = Hash32::new(*blake3::hash(b"HOREN_LOCAL_RPC_PEER_V1").as_bytes());
+                            mempool.admit(transaction, local_peer, context, &shielded_verifier)
+                                .map_err(|error| anyhow::anyhow!("transaction admission rejected: {error:?}"))
+                        })();
+                        match result {
+                            Ok(txid) => {
+                                match TransactionMessage { transaction: relay_transaction }.encode() {
+                                    Ok(payload) => match Frame::new(MessageKind::Transaction, payload) {
+                                        Ok(frame) => {
+                                            if let Err(error) = publish_frame(&mut swarm, &topics.transactions, &frame, &network) {
+                                                warn!(?error, txid = %hex::encode(txid.as_bytes()), "transaction accepted locally but gossip publication failed");
+                                            }
+                                        }
+                                        Err(error) => warn!(?error, "could not frame accepted RPC transaction for relay"),
+                                    },
+                                    Err(error) => warn!(?error, "could not encode accepted RPC transaction for relay"),
+                                }
+                                let _ = reply.send(Ok(hex::encode(txid.as_bytes())));
+                            }
+                            Err(error) => {
+                                let _ = reply.send(Err(format!("{error:#}")));
+                            }
+                        }
+                    }
+                    RpcCommand::Status { reply } => {
+                        let result = (|| -> Result<RpcStatus> {
+                            let tip = chain_store.tip()?.context("canonical chain has no tip")?;
+                            Ok(RpcStatus {
+                                network_id: hex::encode(network.network_id().as_bytes()),
+                                genesis_hash: hex::encode(network.genesis_hash().as_bytes()),
+                                height: tip.height,
+                                tip_hash: hex::encode(tip.hash.as_bytes()),
+                                mempool_transactions: mempool.len(),
+                                mempool_bytes: mempool.total_bytes(),
+                            })
+                        })().map_err(|error| format!("{error:#}"));
+                        let _ = reply.send(result);
+                    }
+                    RpcCommand::Mempool { reply } => {
+                        let mut ids: Vec<String> = mempool.transaction_ids().into_iter()
+                            .map(|id| hex::encode(id.as_bytes())).collect();
+                        ids.sort();
+                        let _ = reply.send(Ok(RpcMempool {
+                            count: mempool.len(),
+                            bytes: mempool.total_bytes(),
+                            transaction_ids: ids,
+                        }));
+                    }
+                }
+            }
+            rpc_result = &mut rpc_task => {
+                match rpc_result {
+                    Ok(Ok(())) => bail!("HOREN RPC server exited unexpectedly"),
+                    Ok(Err(error)) => return Err(error.into()),
+                    Err(error) => return Err(error.into()),
+                }
+            }
             signal = tokio::signal::ctrl_c() => {
                 signal.context("failed to listen for Ctrl-C")?;
                 info!("shutdown requested; stopping node runtime");
@@ -459,6 +537,7 @@ pub async fn run(config: NodeConfig) -> Result<()> {
         }
     }
 
+    rpc_task.abort();
     info!("node runtime stopped");
     Ok(())
 }
