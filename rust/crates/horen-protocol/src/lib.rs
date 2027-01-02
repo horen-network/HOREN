@@ -1038,7 +1038,7 @@ mod tests {
         let first = test_transaction(network, 1, 2);
 
         state
-            .apply_transaction(&first, network, BlockHeight::new(10), &AcceptProofs)
+            .apply_transaction(&first, network, BlockHeight::new(10), ChainState::default().orchard_anchor(), &AcceptProofs)
             .unwrap();
 
         assert!(state.contains_nullifier(&Hash32::new([1; 32])));
@@ -1072,6 +1072,7 @@ mod tests {
                 &test_transaction(network, 1, 2),
                 network,
                 BlockHeight::new(101),
+                ChainState::default().orchard_anchor(),
                 &AcceptProofs
             ),
             Err(ApplyError::Expired)
