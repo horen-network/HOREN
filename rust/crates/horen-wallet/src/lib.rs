@@ -23,6 +23,7 @@ use orchard::{
 };
 use horen_protocol::ShieldedTransaction;
 use rand::Rng;
+use slip39_core::{EncryptedSecret, GroupSpec, Share};
 use chacha20poly1305::{aead::{Aead, KeyInit, Payload}, XChaCha20Poly1305, XNonce};
 use argon2::{Algorithm, Argon2, Params, Version};
 use zeroize::{Zeroize, Zeroizing};
@@ -40,6 +41,7 @@ pub struct Wallet {
     full_viewing_key: FullViewingKey,
     account: u32,
     coin_type: u32,
+    backup_entropy: Zeroizing<[u8; WALLET_ENTROPY_BYTES]>,
 }
 
 impl core::fmt::Debug for Wallet {
@@ -73,6 +75,10 @@ pub enum WalletError {
     CheckpointTooLarge,
     WrongGenesis,
     CommitmentSequenceMismatch,
+    Slip39GenerationFailed,
+    InvalidSlip39Shares,
+    UnsupportedSlip39Cost,
+    InvalidSlip39SecretLength,
 }
 
 impl Wallet {
@@ -126,13 +132,20 @@ impl Wallet {
         if coin_type >= (1 << 31) {
             return Err(WalletError::InvalidCoinType);
         }
+        let entropy_bytes = Zeroizing::new(mnemonic.to_entropy());
+        if entropy_bytes.len() != WALLET_ENTROPY_BYTES {
+            return Err(WalletError::InvalidMnemonic);
+        }
+        let mut entropy = [0u8; WALLET_ENTROPY_BYTES];
+        entropy.copy_from_slice(&entropy_bytes);
+        let backup_entropy = Zeroizing::new(entropy);
         let mut seed = Zeroizing::new(mnemonic.to_seed(passphrase));
         let account_id = AccountId::try_from(account).map_err(|_| WalletError::InvalidAccount)?;
         let spending_key = SpendingKey::from_zip32_seed(&seed[..], coin_type, account_id)
             .map_err(|_| WalletError::KeyDerivationFailed)?;
         seed.zeroize();
         let full_viewing_key = FullViewingKey::from(&spending_key);
-        Ok(Self { spending_key, full_viewing_key, account, coin_type })
+        Ok(Self { spending_key, full_viewing_key, account, coin_type, backup_entropy })
     }
 
     /// Raw 43-byte Orchard receiver. This is not a bech32m display address.
