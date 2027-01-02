@@ -171,7 +171,7 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                         let remote_address = remote_multiaddr.to_string().split("/p2p/").next().unwrap_or_default().to_owned();
                         swarm.behaviour_mut().discovery.add_address(&peer_id, remote_multiaddr);
                         connected_bootstrap.insert(remote_address.clone());
-                        peer_addresses.insert(peer_id.clone(), remote_address);
+                        peer_addresses.insert(peer_id.clone(), remote_multiaddr.to_string());
                         info!(%peer_id, ?endpoint, "peer connection established");
                         if peers_requested.insert(peer_id.clone()) {
                             if let Err(error) = send_headers_request(
@@ -185,7 +185,7 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                         debug!(%peer_id, ?cause, "peer connection closed");
                         if num_established == 0 {
                             if let Some(address) = peer_addresses.remove(&peer_id) {
-                                connected_bootstrap.remove(&address);
+                                connected_bootstrap.remove(address.split("/p2p/").next().unwrap_or_default());
                                 if let Ok(multiaddr) = address.parse() {
                                     swarm.behaviour_mut().discovery.remove_address(&peer_id, &multiaddr);
                                 }
