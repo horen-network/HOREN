@@ -306,6 +306,9 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                         request_response::Event::OutboundFailure { peer, error, .. }
                     )) => {
                         warn!(%peer, ?error, "HOREN sync request failed");
+                        pending_headers.remove(&peer);
+                        inflight_blocks.remove(&peer);
+                        more_headers.remove(&peer);
                     }
                     SwarmEvent::Behaviour(HorenBehaviourEvent::Sync(
                         request_response::Event::InboundFailure { peer, error, .. }
