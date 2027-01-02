@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, Result, bail};
-use horen_consensus::GenesisDescriptor;
+use horen_consensus::GenesisDescriptorV2;
 use horen_network::{MAX_FRAME_PAYLOAD_BYTES, NetworkConfig};
 use horen_primitives::{Hash32, NetworkId};
 use libp2p::Multiaddr;
@@ -17,7 +17,7 @@ const CONFIG_TEMPLATE: &str = r#"# HOREN node configuration.
 network_id = ""
 magic = ""
 genesis_hash = ""
-# Canonical GenesisDescriptor::encode() bytes, hexadecimal.
+# Canonical GenesisDescriptorV2::encode() bytes (122 bytes), hexadecimal.
 genesis_descriptor = ""
 protocol_version = 1
 
@@ -74,8 +74,8 @@ impl NodeConfig {
         if descriptor_bytes.is_empty() || descriptor_bytes.len() > 512 {
             bail!("genesis_descriptor must be between 1 and 512 bytes");
         }
-        let genesis = GenesisDescriptor::decode(&descriptor_bytes)
-            .map_err(|error| anyhow::anyhow!("invalid genesis descriptor: {error:?}"))?;
+        let genesis = GenesisDescriptorV2::decode(&descriptor_bytes)
+            .map_err(|error| anyhow::anyhow!("invalid v2 genesis descriptor: {error:?}"))?;
         let configured_network_id = NetworkId::new(network_id);
         if genesis.network_id() != configured_network_id {
             bail!("genesis descriptor network_id does not match configured network_id");
