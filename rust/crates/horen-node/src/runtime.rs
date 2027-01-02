@@ -9,8 +9,9 @@ use horen_consensus::{
 use horen_pow::{randomx_key_block_height, resolve_randomx_key, RandomXEngine};
 use horen_validation::{
     derive_header_context_v2, validate_and_store_block_with_derived_context_v2,
-    IronwoodConsensusVerifier,
+    validate_block_with_genesis_v2, BlockBody, IronwoodConsensusVerifier,
 };
+use horen_protocol::ChainState;
 use horen_network::{
     BlockMessage, Frame, GetBlockRequest, GetHeadersRequest, HeaderBatch, HorenTopics,
     HorenBehaviour, MessageKind, NetworkConfig, RejectMessage, MAX_HEADERS_PER_MESSAGE,
@@ -330,6 +331,78 @@ pub async fn run(config: NodeConfig) -> Result<()> {
     }
 
     info!("node runtime stopped");
+    Ok(())
+}
+
+pub fn verify_chain(config: NodeConfig) -> Result<()> {
+    let network = config.validate()?;
+    let descriptor_bytes = hex::decode(&config.genesis_descriptor)
+        .context("configured Genesis descriptor is not hexadecimal")?;
+    let genesis = GenesisDescriptorV2::decode(&descriptor_bytes)
+        .map_err(|error| anyhow::anyhow!("configured Genesis descriptor is invalid: {error:?}"))?;
+    let verifier = IronwoodConsensusVerifier::new(&genesis)
+        .map_err(|error| anyhow::anyhow!("cannot initialize Ironwood verifier: {error:?}"))?;
+    let store = ChainStore::open(config.data_dir.join("chain.redb"))?;
+    let tip = store.tip()?.context("chain database has no initialized Genesis")?;
+    let stored_genesis_hash = store.canonical_hash(0)?
+        .context("canonical chain has no Genesis index")?;
+    if stored_genesis_hash != network.genesis_hash() {
+        bail!("local chain Genesis does not match configured network Genesis");
+    }
+    let stored_genesis = store.get_block(stored_genesis_hash)?
+        .context("stored Genesis record is missing")?;
+    if stored_genesis.header != hex::decode(&config.genesis_header)?
+        || stored_genesis.body != hex::decode(&config.genesis_body)?
+        || stored_genesis.cumulative_work != [0; 32]
+    {
+        bail!("stored Genesis record differs from the proof-verified configured Genesis");
+    }
+
+    let adjusted_now = unix_time_seconds()?;
+    let mut engines = HashMap::<[u8; 32], RandomXEngine>::new();
+    for height in 1..=tip.height {
+        let hash = store.canonical_hash(height)?
+            .with_context(|| format!("canonical block index missing at height {height}"))?;
+        let record = store.get_block(hash)?
+            .with_context(|| format!("canonical block record missing at height {height}"))?;
+        let parent_hash = record.parent
+            .with_context(|| format!("non-genesis block at height {height} has no parent"))?;
+        if store.canonical_hash(height - 1)? != Some(parent_hash) {
+            bail!("canonical parent index mismatch at height {height}");
+        }
+        let header = BlockHeader::decode(&record.header)
+            .map_err(|error| anyhow::anyhow!("invalid stored header at height {height}: {error:?}"))?;
+        let body = BlockBody::decode(&record.body)
+            .map_err(|error| anyhow::anyhow!("invalid stored body at height {height}: {error:?}"))?;
+        let parent_state = ChainState::from_storage_entries(store.state_entries_at(parent_hash)?)
+            .map_err(|error| anyhow::anyhow!("invalid parent state at height {height}: {error:?}"))?;
+        let context = derive_header_context_v2(&store, &header, &genesis, adjusted_now)
+            .map_err(|error| anyhow::anyhow!("invalid branch context at height {height}: {error:?}"))?;
+        let key = randomx_key_for_header(&store, &genesis, &header)?;
+        if !engines.contains_key(&key) {
+            engines.insert(key, RandomXEngine::new(&key)
+                .map_err(|error| anyhow::anyhow!("cannot initialize RandomX VM: {error:?}"))?);
+        }
+        let engine = engines.get(&key).context("RandomX VM cache insertion failed")?;
+        let validated = validate_block_with_genesis_v2(
+            &header, &body, context, FUTURE_TIME_LIMIT_SECONDS, &parent_state,
+            &genesis, engine, &verifier, &verifier,
+        ).map_err(|error| anyhow::anyhow!("block at height {height} failed consensus validation: {error:?}"))?;
+        if validated.hash != hash {
+            bail!("stored block ID mismatch at height {height}");
+        }
+        let stored_state = ChainState::from_storage_entries(store.state_entries_at(hash)?)
+            .map_err(|error| anyhow::anyhow!("invalid stored state at height {height}: {error:?}"))?;
+        if validated.resulting_state != stored_state {
+            bail!("stored state delta mismatch at height {height}");
+        }
+    }
+
+    info!(
+        height = tip.height,
+        hash = %hex::encode(tip.hash.as_bytes()),
+        "canonical HOREN chain passed full Genesis, RandomX, shielded-proof, issuance and state-root verification"
+    );
     Ok(())
 }
 
