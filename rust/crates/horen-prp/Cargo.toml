@@ -10,7 +10,6 @@ rust-version.workspace = true
 affinidi-bbs = "=0.5.0"
 blake3 = "=1.8.9"
 drand = "=0.8.0"
-hex = "0.4"
 horen-primitives = { path = "../horen-primitives" }
 
 [lints]
