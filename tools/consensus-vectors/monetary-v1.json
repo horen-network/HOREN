@@ -1,0 +1,32 @@
+{
+  "profile": "HOREN monetary profile v0.1",
+  "units": "atomic",
+  "atomic_units_per_horen": 100000000,
+  "maximum_supply": 2100000000000000,
+  "genesis_founder_allocation": 210000000000000,
+  "mining_budget": 1890000000000000,
+  "initial_subsidy": 900000000,
+  "halving_interval": 1051200,
+  "terminal_height": 10334401,
+  "vectors": [
+    {"height": 0, "total_issued_parent": 210000000000000, "expected_subsidy": 0, "note": "Genesis has no mining subsidy"},
+    {"height": 1, "total_issued_parent": 210000000000000, "expected_subsidy": 900000000},
+    {"height": 1051200, "total_issued_parent": 210000000000000, "expected_scheduled_subsidy": 900000000},
+    {"height": 1051201, "total_issued_parent": 210000000000000, "expected_scheduled_subsidy": 450000000},
+    {"height": 9460801, "total_issued_parent": 210000000000000, "expected_scheduled_subsidy": 1757812},
+    {"height": 10512001, "total_issued_parent": 210000000000000, "expected_scheduled_subsidy": 878906},
+    {"height": 10334401, "total_issued_parent": 2099999999563200, "expected_subsidy": 436800},
+    {"height": 10334402, "total_issued_parent": 2100000000000000, "expected_subsidy": 0}
+  ],
+  "canonical_transaction_envelope": {
+    "version": 1,
+    "network_id_hex": "01010101010101010101010101010101",
+    "expiry_height": 10,
+    "fee": 100,
+    "nullifiers_hex": ["0303030303030303030303030303030303030303030303030303030303030303"],
+    "output_commitments_hex": ["0404040404040404040404040404040404040404040404040404040404040404"],
+    "proof_hex": "aa",
+    "encoded_length": 115,
+    "encoded_hex": "0100010101010101010101010101010101010a0000000000000064000000000000000000000000000000010001000100000003030303030303030303030303030303030303030303030303030303030303030404040404040404040404040404040404040404040404040404040404040404aa"
+  }
+}
