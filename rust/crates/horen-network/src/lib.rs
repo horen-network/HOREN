@@ -479,7 +479,7 @@ pub fn build_swarm(
             // independently operated nodes behind the same NAT.
             score_params.ip_colocation_factor_threshold = 4.0;
             gossip.with_peer_score(score_params, gossipsub::PeerScoreThresholds::default())
-                .map_err(|error| std::io::Error::other(error))?;
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
             gossip.set_topic_params(block_topic, gossipsub::TopicScoreParams::default())
                 .map_err(|error| std::io::Error::other(error))?;
             gossip.set_topic_params(transaction_topic, gossipsub::TopicScoreParams::default())
