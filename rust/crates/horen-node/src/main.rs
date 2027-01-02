@@ -70,7 +70,13 @@ fn create_local_testnet(config_path: &Path) -> Result<()> {
     let mut network_bytes = [0u8; 16];
     let mut bootstrap_key = [0u8; 32];
     rng.fill(&mut network_bytes);
+    while network_bytes == [0; 16] {
+        rng.fill(&mut network_bytes);
+    }
     rng.fill(&mut bootstrap_key);
+    while bootstrap_key == [0; 32] {
+        rng.fill(&mut bootstrap_key);
+    }
     let network_id = NetworkId::new(network_bytes);
     let magic = *b"HRNT";
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)
