@@ -58,7 +58,7 @@ impl ProofVerifier for IronwoodConsensusVerifier {
         let Ok(bundle) = decode_ironwood_bundle(transaction.proof()) else {
             return false;
         };
-        if bundle.anchor().to_bytes().as_slice() != expected_anchor.as_bytes() {
+        if bundle.anchor().to_bytes() != *expected_anchor.as_bytes() {
             return false;
         }
         let (nullifiers, outputs) = bundle_public_effects(&bundle);
@@ -90,7 +90,7 @@ impl CoinbaseProofVerifier for IronwoodConsensusVerifier {
         let Ok(bundle) = decode_ironwood_bundle(transaction.proof()) else {
             return false;
         };
-        if bundle.anchor().to_bytes().as_slice() != empty_orchard_anchor().as_bytes() {
+        if bundle.anchor().to_bytes() != *empty_orchard_anchor().as_bytes() {
             return false;
         }
         let (_, outputs) = bundle_public_effects(&bundle);
