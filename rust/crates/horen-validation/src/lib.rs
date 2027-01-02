@@ -2303,6 +2303,7 @@ mod tests {
         let verifier = IronwoodConsensusVerifier::new(&descriptor).unwrap();
         let genesis = build_genesis_v2(&descriptor, founder_coinbase, &verifier).unwrap();
         let mut state = genesis.state;
+        drop(verifier);
 
         let fvk = testnet_full_viewing_key(secret_key).unwrap();
         let ivk = testnet_incoming_viewing_key(secret_key).unwrap();
@@ -2347,6 +2348,7 @@ mod tests {
             proof_bytes,
         ).unwrap();
 
+        let verifier = IronwoodConsensusVerifier::new(&descriptor).unwrap();
         let parent_anchor = state.orchard_anchor();
         let mut wrong_anchor_state = state.clone();
         assert_eq!(
