@@ -106,7 +106,7 @@ A public registry of balances or public sender-recipient payout graph is not acc
 
 ## 9. Consensus state and reorganization
 
-Monetary, vesting, credential-root, PRP-round, nullifier, pool, and payout state must be deterministic and branch-aware. Persistent storage must support atomic detach/attach, restart recovery, and replay from authenticated checkpoints or snapshots.
+Monetary, credential-root, PRP-round, nullifier, pool, and payout state must be deterministic and branch-aware. Persistent storage must support atomic detach/attach, restart recovery, and replay from authenticated checkpoints or snapshots.
 
 Reorganization must roll back block issuance, coinbase maturity when implemented, PRP snapshots and round transitions, contribution commitments and payout notes, and credential/payout nullifiers. Founder vesting maturity does not exist in the v0.1 profile.
 
