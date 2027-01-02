@@ -195,6 +195,8 @@ fn create_local_testnet(config_path: &Path) -> Result<()> {
         .map_err(|error| anyhow::anyhow!("local miner issuance rejected: {error:?}"))?;
     next_state.apply_coinbase_outputs(&[reward_commitment])
         .map_err(|error| anyhow::anyhow!("local miner output rejected: {error:?}"))?;
+    // Release the large proving key before initializing the memory-heavy RandomX VM.
+    drop(prover);
     let header = BlockHeader::new(
         network_id,
         BlockHeight::new(1),
