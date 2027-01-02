@@ -221,6 +221,18 @@ impl ChainStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StorageError> {
         let path = path.as_ref();
         let db = if path.exists() { Database::open(path).map_err(fail)? } else { Database::create(path).map_err(fail)? };
+        // Initialize the versioned schema even for a brand-new empty database,
+        // so the read-only startup audit can safely inspect every table.
+        let write = db.begin_write().map_err(fail)?;
+        {
+            let _blocks = write.open_table(BLOCKS).map_err(fail)?;
+            let _deltas = write.open_table(DELTAS).map_err(fail)?;
+            let _undo = write.open_table(UNDO).map_err(fail)?;
+            let _canonical = write.open_table(CANONICAL).map_err(fail)?;
+            let _state = write.open_table(STATE).map_err(fail)?;
+            let _meta = write.open_table(META).map_err(fail)?;
+        }
+        write.commit().map_err(fail)?;
         Ok(Self { db })
     }
 
