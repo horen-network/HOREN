@@ -330,6 +330,148 @@ pub async fn run(config: NodeConfig) -> Result<()> {
     Ok(())
 }
 
+fn unix_time_seconds() -> Result<u64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .context("system clock is before Unix epoch")?
+        .as_secs())
+}
+
+fn send_headers_request(
+    swarm: &mut Swarm<HorenBehaviour>,
+    store: &ChainStore,
+    network: &NetworkConfig,
+    peer: &PeerId,
+    locator_override: Option<Vec<Hash32>>,
+) -> Result<()> {
+    let locator = match locator_override {
+        Some(locator) if !locator.is_empty() => locator,
+        _ => build_locator(store, network.genesis_hash())?,
+    };
+    let request = GetHeadersRequest {
+        locator,
+        stop_hash: Hash32::new([0; 32]),
+    };
+    let payload = request.encode()
+        .map_err(|error| anyhow::anyhow!("cannot encode get-headers request: {error:?}"))?;
+    let frame = Frame::new(MessageKind::GetHeaders, payload)
+        .map_err(|error| anyhow::anyhow!("cannot construct get-headers frame: {error:?}"))?;
+    let bytes = frame.encode(network)
+        .map_err(|error| anyhow::anyhow!("cannot encode get-headers frame: {error:?}"))?;
+    swarm.behaviour_mut().sync.send_request(peer, bytes);
+    Ok(())
+}
+
+fn request_next_block(
+    swarm: &mut Swarm<HorenBehaviour>,
+    store: &ChainStore,
+    network: &NetworkConfig,
+    genesis: &GenesisDescriptorV2,
+    peer: &PeerId,
+    pending: &HashMap<PeerId, VecDeque<BlockHeader>>,
+    inflight: &mut HashMap<PeerId, Hash32>,
+    engines: &mut HashMap<[u8; 32], RandomXEngine>,
+) -> Result<()> {
+    if inflight.contains_key(peer) {
+        return Ok(());
+    }
+    let Some(header) = pending.get(peer).and_then(|headers| headers.front()).copied() else {
+        return Ok(());
+    };
+    let block_hash = validate_sync_header(store, genesis, &header, unix_time_seconds()?, engines)?;
+    let payload = GetBlockRequest { block_hash }.encode().to_vec();
+    let frame = Frame::new(MessageKind::GetBlock, payload)
+        .map_err(|error| anyhow::anyhow!("cannot construct get-block frame: {error:?}"))?;
+    let bytes = frame.encode(network)
+        .map_err(|error| anyhow::anyhow!("cannot encode get-block frame: {error:?}"))?;
+    swarm.behaviour_mut().sync.send_request(peer, bytes);
+    inflight.insert(peer.clone(), block_hash);
+    Ok(())
+}
+
+fn validate_sync_header(
+    store: &ChainStore,
+    genesis: &GenesisDescriptorV2,
+    header: &BlockHeader,
+    adjusted_now: u64,
+    engines: &mut HashMap<[u8; 32], RandomXEngine>,
+) -> Result<Hash32> {
+    let context = derive_header_context_v2(store, header, genesis, adjusted_now)
+        .map_err(|error| anyhow::anyhow!("header ancestry/difficulty validation failed: {error:?}"))?;
+    let key = randomx_key_for_header(store, genesis, header)?;
+    if !engines.contains_key(&key) {
+        let engine = RandomXEngine::new(&key)
+            .map_err(|error| anyhow::anyhow!("cannot initialize branch RandomX VM: {error:?}"))?;
+        engines.insert(key, engine);
+    }
+    let engine = engines.get(&key).context("RandomX VM cache insertion failed")?;
+    validate_header_hash(header, context, FUTURE_TIME_LIMIT_SECONDS, engine)
+        .map_err(|error| anyhow::anyhow!("remote header failed RandomX/context validation: {error:?}"))
+}
+
+fn randomx_key_for_header(
+    store: &ChainStore,
+    genesis: &GenesisDescriptorV2,
+    header: &BlockHeader,
+) -> Result<[u8; 32]> {
+    let key_block_hash = match randomx_key_block_height(header.height().get()) {
+        None => None,
+        Some(key_height) => {
+            let mut cursor = store.get_block(header.previous_block())?
+                .context("candidate parent missing while resolving RandomX key")?;
+            while cursor.height > key_height {
+                let parent_hash = cursor.parent
+                    .context("candidate branch ended before its RandomX key ancestor")?;
+                cursor = store.get_block(parent_hash)?
+                    .context("RandomX key ancestor missing from candidate branch")?;
+            }
+            if cursor.height != key_height {
+                bail!("RandomX key ancestor height does not match the candidate branch schedule");
+            }
+            Some(cursor.hash)
+        }
+    };
+    resolve_randomx_key(
+        header.height().get(),
+        genesis.randomx_bootstrap_key(),
+        |_| key_block_hash,
+    )
+    .map_err(|error| anyhow::anyhow!("candidate-branch RandomX key resolution failed: {error:?}"))
+}
+
+fn accept_remote_block(
+    store: &ChainStore,
+    genesis: &GenesisDescriptorV2,
+    verifier: &IronwoodConsensusVerifier,
+    block: &BlockMessage,
+    expected_hash: Hash32,
+    adjusted_now: u64,
+    engines: &mut HashMap<[u8; 32], RandomXEngine>,
+) -> Result<horen_validation::ChainApplyOutcome> {
+    let key = randomx_key_for_header(store, genesis, &block.header)?;
+    if !engines.contains_key(&key) {
+        let engine = RandomXEngine::new(&key)
+            .map_err(|error| anyhow::anyhow!("cannot initialize branch RandomX VM: {error:?}"))?;
+        engines.insert(key, engine);
+    }
+    let engine = engines.get(&key).context("RandomX VM cache insertion failed")?;
+    let outcome = validate_and_store_block_with_derived_context_v2(
+        store,
+        &block.header,
+        &block.body,
+        adjusted_now,
+        genesis,
+        engine,
+        verifier,
+        verifier,
+    )
+    .map_err(|error| anyhow::anyhow!("full block consensus validation failed: {error:?}"))?;
+    if outcome.hash != expected_hash {
+        bail!("validated block ID differs from the requested header ID");
+    }
+    Ok(outcome)
+}
+
 fn build_locator(store: &ChainStore, genesis_hash: Hash32) -> Result<Vec<Hash32>> {
     let Some(tip) = store.tip()? else {
         return Ok(vec![genesis_hash]);
