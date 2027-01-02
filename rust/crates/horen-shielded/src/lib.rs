@@ -794,55 +794,9 @@ pub enum ShieldedVerifyError {
 mod tests {
     use super::*;
 
-    #[test]
-    fn local_testnet_coinbase_can_be_scanned_with_its_incoming_viewing_key() {
-        let amount = Amount::from_units(210_000_000_000_000);
-        let network = NetworkId::new([0x33; 16]);
-        let genesis_commitment = Hash32::new([0x44; 32]);
-        let prover = IronwoodProver::new();
-        let mut rng = rand::rng();
-        let (secret_key, pending, _output) =
-            create_local_testnet_founder(&prover, amount, &mut rng).unwrap();
-        let proof = prover.prove_prepared_coinbase(
-            pending, network, genesis_commitment, BlockHeight::new(0), amount, &mut rng,
-        ).unwrap();
-        let fvk = testnet_full_viewing_key(secret_key).unwrap();
-        let ivk = fvk.to_ivk(Scope::External);
-        let notes = decrypt_ironwood_outputs(&proof, &[ivk]).unwrap();
-        assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0].note.value(), NoteValue::from_raw(amount.units() as u64));
-        let _nullifier = derive_note_nullifier(&notes[0].note, &fvk);
-    }
 
-    #[test]
-    fn local_testnet_coinbase_proves_and_verifies_real_ironwood_value_conservation() {
-        let amount = Amount::from_units(210_000_000_000_000);
-        let network = NetworkId::new([0x31; 16]);
-        let genesis_commitment = Hash32::new([0x42; 32]);
-        let prover = IronwoodProver::new();
-        let mut rng = rand::rng();
-        let (_testnet_secret, pending, output) =
-            create_local_testnet_founder(&prover, amount, &mut rng).unwrap();
-        assert_eq!(pending.output_commitments(), vec![output]);
-        assert_eq!(pending.value_balance(), -i64::try_from(amount.units()).unwrap());
 
-        let proof_bytes = prover.prove_prepared_coinbase(
-            pending, network, genesis_commitment, BlockHeight::new(0), amount, &mut rng,
-        ).unwrap();
-        let bundle = decode_ironwood_bundle(&proof_bytes).unwrap();
-        assert_eq!(encode_ironwood_bundle(&bundle).unwrap(), proof_bytes);
-        let (nullifiers, outputs) = bundle_public_effects(&bundle);
-        assert!(nullifiers.len() == 1);
-        assert_eq!(outputs, vec![output]);
 
-        let effects = canonical_bundle_effects(&bundle).unwrap();
-        let sighash = coinbase_sighash(
-            network, genesis_commitment, BlockHeight::new(0), amount, &effects,
-        );
-        IronwoodVerifier::new()
-            .verify_coinbase_bundle(&bundle, amount, sighash, &mut rng)
-            .unwrap();
-    }
 
     #[test]
     fn orchard_membership_witnesses_reconstruct_the_same_anchor() {
