@@ -13,6 +13,7 @@ use std::cmp::Ordering;
 mod chainwork;
 mod difficulty;
 mod genesis;
+mod genesis_v2;
 mod monetary;
 mod profile;
 
@@ -23,6 +24,10 @@ pub use difficulty::{
     TARGET_BLOCK_SECONDS,
 };
 pub use genesis::{GenesisDescriptor, GenesisDescriptorError};
+pub use genesis_v2::{
+    deterministic_genesis_id, GenesisDescriptorV2, GenesisDescriptorV2Error,
+    GENESIS_DESCRIPTOR_V2_VERSION, MAX_GENESIS_BODY_BYTES,
+};
 pub use profile::{
     founder_allocation_is_immediately_spendable, miner_subsidy,
     ATOMIC_UNITS_PER_HOREN, FOUNDER_ALLOCATION, FOUNDER_ALLOCATION_BASIS_POINTS,
