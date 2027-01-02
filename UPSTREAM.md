@@ -66,3 +66,15 @@ The HOREN P2P wire envelope is an original implementation in this repository. It
   - Reference: https://github.com/paradigmxyz/reth
 
 No upstream source file was copied into the HOREN node runtime in this change. Third-party dependencies remain subject to a future generated SBOM and transitive license inventory before binary distribution.
+
+
+## Request/response and chain-sync research (2027-01-02)
+
+The NR-3 sync transport and serving path were designed after reviewing these independent projects and their current documentation. These are architecture references, not source imports:
+
+- **libp2p/rust-libp2p 0.57.1** — MIT. The released request-response behaviour provides negotiated per-request substreams, a pluggable bounded codec, explicit request/response events, and response channels. HOREN uses the pinned libp2p request-response API and a small original length-delimited codec around HOREN's existing canonical frame format; it does not use CBOR/JSON as the consensus wire format. References: https://github.com/libp2p/rust-libp2p/tree/v0.57.1 ; https://docs.rs/libp2p-request-response/0.29.0/ ; https://libp2p.github.io/rust-libp2p/libp2p/request_response/index.html
+- **Bitcoin Core P2P developer guide** — MIT project/documentation. The headers-first model separates header discovery/partial header checks from parallel block-body retrieval, rather than trusting a single peer's block stream. HOREN adopts the separation as a design reference only; it does not copy Bitcoin message encodings, limits, consensus rules, or checkpoints. Reference: https://developer.bitcoin.org/devguide/p2p_network.html
+- **ParityTech Substrate / Polkadot SDK sc_network** — GPL-3.0-or-later project lineage; documentation reviewed as an architecture reference only. Its chain-scoped /sync/2 request-response protocol separates block requests/responses from transaction notifications and gossip. The docs explicitly describe the networking API as unstable; HOREN does not import Substrate source or SCALE message definitions. Reference: https://paritytech.github.io/substrate/master/sc_network/index.html
+- **Paradigm Reth** — Apache-2.0 OR MIT. Reviewed as a modular execution/networking architecture reference; no code imported for NR-3. Reference: https://github.com/paradigmxyz/reth
+
+NR-3 implementation boundary: the node sends a bounded initial header-locator request on peer connection and can serve canonical headers and canonical stored blocks from ChainStore. Responses are decoded structurally but are not accepted into chain state. Header ancestry/RandomX validation, block download scheduling, body/transaction/state validation, atomic insertion/reorganization, and genesis bootstrap remain subsequent work. The custom substream codec rejects lengths outside the HOREN frame bound before allocating the payload buffer. No third-party source files were copied.
