@@ -186,23 +186,113 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                                 match Frame::decode(&network, &response) {
                                     Ok(frame) if frame.kind() == MessageKind::Headers => {
                                         match HeaderBatch::decode(frame.payload()) {
-                                            Ok(batch) => info!(
-                                                %peer,
-                                                header_count = batch.headers.len(),
-                                                "received bounded header batch; headers remain untrusted and are not committed before consensus validation"
-                                            ),
+                                            Ok(batch) => {
+                                                if pending_headers.contains_key(&peer) || inflight_blocks.contains_key(&peer) {
+                                                    warn!(%peer, "peer sent overlapping header batches; dropping its sync session");
+                                                    pending_headers.remove(&peer);
+                                                    inflight_blocks.remove(&peer);
+                                                    more_headers.remove(&peer);
+                                                } else if batch.headers.is_empty() {
+                                                    info!(%peer, "peer is synchronized with the local chain");
+                                                } else {
+                                                    let count = batch.headers.len();
+                                                    pending_headers.insert(peer.clone(), batch.headers.into());
+                                                    if count == MAX_HEADERS_PER_MESSAGE {
+                                                        more_headers.insert(peer.clone());
+                                                    }
+                                                    if let Err(error) = request_next_block(
+                                                        &mut swarm, &chain_store, &network, &genesis,
+                                                        &peer, &pending_headers, &mut inflight_blocks,
+                                                        &mut randomx_engines,
+                                                    ) {
+                                                        warn!(%peer, %error, "could not validate/request next sync block");
+                                                        pending_headers.remove(&peer);
+                                                        inflight_blocks.remove(&peer);
+                                                        more_headers.remove(&peer);
+                                                    }
+                                                }
+                                            }
                                             Err(error) => warn!(%peer, ?error, "rejected malformed header batch"),
                                         }
                                     }
                                     Ok(frame) if frame.kind() == MessageKind::Block => {
-                                        match BlockMessage::decode(frame.payload()) {
-                                            Ok(_) => info!(%peer, "received structurally decoded block; consensus validation and chain insertion are not enabled"),
-                                            Err(error) => warn!(%peer, ?error, "rejected malformed block response"),
+                                        let expected_hash = inflight_blocks.remove(&peer);
+                                        let expected_header = pending_headers
+                                            .get(&peer)
+                                            .and_then(|headers| headers.front())
+                                            .copied();
+                                        match (expected_hash, expected_header, BlockMessage::decode(frame.payload())) {
+                                            (Some(expected_hash), Some(expected_header), Ok(block)) if block.header == expected_header => {
+                                                let now = unix_time_seconds()?;
+                                                match accept_remote_block(
+                                                    &chain_store, &genesis, &shielded_verifier,
+                                                    &block, expected_hash, now, &mut randomx_engines,
+                                                ) {
+                                                    Ok(outcome) => {
+                                                        pending_headers.get_mut(&peer).expect("pending header queue exists").pop_front();
+                                                        last_sync_hash.insert(peer.clone(), outcome.hash);
+                                                        info!(
+                                                            %peer,
+                                                            height = block.header.height().get(),
+                                                            hash = %hex::encode(outcome.hash.as_bytes()),
+                                                            activated = outcome.activated,
+                                                            "validated and stored synchronized HOREN block"
+                                                        );
+                                                        if pending_headers.get(&peer).is_some_and(|headers| !headers.is_empty()) {
+                                                            if let Err(error) = request_next_block(
+                                                                &mut swarm, &chain_store, &network, &genesis,
+                                                                &peer, &pending_headers, &mut inflight_blocks,
+                                                                &mut randomx_engines,
+                                                            ) {
+                                                                warn!(%peer, %error, "could not request next block in sync batch");
+                                                                pending_headers.remove(&peer);
+                                                                inflight_blocks.remove(&peer);
+                                                                more_headers.remove(&peer);
+                                                            }
+                                                        } else {
+                                                            pending_headers.remove(&peer);
+                                                            if more_headers.remove(&peer) {
+                                                                let locator = last_sync_hash.get(&peer).copied()
+                                                                    .map(|hash| vec![hash, network.genesis_hash()]);
+                                                                if let Err(error) = send_headers_request(
+                                                                    &mut swarm, &chain_store, &network, &peer, locator,
+                                                                ) {
+                                                                    warn!(%peer, %error, "could not request next headers page");
+                                                                }
+                                                            } else {
+                                                                info!(%peer, "peer chain synchronization batch completed");
+                                                            }
+                                                        }
+                                                    }
+                                                    Err(error) => {
+                                                        warn!(%peer, %error, "rejected synchronized block during consensus validation");
+                                                        pending_headers.remove(&peer);
+                                                        more_headers.remove(&peer);
+                                                    }
+                                                }
+                                            }
+                                            (None, _, _) => warn!(%peer, "unsolicited block response rejected"),
+                                            (_, None, _) => warn!(%peer, "block response has no pending header"),
+                                            (_, _, Err(error)) => {
+                                                warn!(%peer, ?error, "rejected malformed block response");
+                                                pending_headers.remove(&peer);
+                                                more_headers.remove(&peer);
+                                            }
+                                            _ => {
+                                                warn!(%peer, "block response header differs from requested header");
+                                                pending_headers.remove(&peer);
+                                                more_headers.remove(&peer);
+                                            }
                                         }
                                     }
                                     Ok(frame) if frame.kind() == MessageKind::Reject => {
                                         match RejectMessage::decode(frame.payload()) {
-                                            Ok(reject) => warn!(%peer, code = reject.code, reason = %reject.reason, "peer rejected HOREN sync request"),
+                                            Ok(reject) => {
+                                                warn!(%peer, code = reject.code, reason = %reject.reason, "peer rejected HOREN sync request");
+                                                pending_headers.remove(&peer);
+                                                inflight_blocks.remove(&peer);
+                                                more_headers.remove(&peer);
+                                            }
                                             Err(error) => warn!(%peer, ?error, "received malformed reject response"),
                                         }
                                     }
