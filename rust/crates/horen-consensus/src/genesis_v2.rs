@@ -11,7 +11,7 @@ use blake3::Hasher;
 use horen_primitives::{Hash32, NetworkId};
 use crate::{
     BlockHeader, BlockHeight, PowTarget, HOREN_MONETARY_PARAMETERS,
-    HEADER_ENCODED_LEN, HOREN_PROFILE_VERSION,
+    HEADER_ENCODED_LEN, HOREN_PROFILE_VERSION, INITIAL_POW_TARGET,
 };
 
 pub const GENESIS_DESCRIPTOR_V2_VERSION: u16 = 2;
@@ -54,6 +54,9 @@ impl GenesisDescriptorV2 {
         }
         if self.initial_target.is_zero() {
             return Err(GenesisDescriptorV2Error::ZeroInitialTarget);
+        }
+        if self.initial_target != INITIAL_POW_TARGET {
+            return Err(GenesisDescriptorV2Error::UnexpectedInitialTarget);
         }
         if self.randomx_bootstrap_key.iter().all(|byte| *byte == 0) {
             return Err(GenesisDescriptorV2Error::ZeroBootstrapKey);
@@ -187,6 +190,7 @@ pub enum GenesisDescriptorV2Error {
     UnsupportedProfileVersion,
     ZeroNetworkId,
     ZeroInitialTarget,
+    UnexpectedInitialTarget,
     ZeroBootstrapKey,
     ZeroFounderCommitment,
     InvalidMonetaryProfile,
@@ -210,7 +214,7 @@ mod tests {
         let network = NetworkId::new([1; 16]);
         let tx_root = Hash32::new([2; 32]);
         let state_root = Hash32::new([3; 32]);
-        let target = PowTarget::new([0xff; 32]);
+        let target = INITIAL_POW_TARGET;
         let descriptor = GenesisDescriptorV2::new(
             network, 1_800_000_000, target, [4; 32], Hash32::new([5; 32]),
         );
