@@ -8,7 +8,7 @@
 //! transaction state transition.
 
 use horen_primitives::{Amount, BlockHeight, Hash32};
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 
 pub const MAX_AUTHORIZATION_PROOF_BYTES: usize = 4_096;
 
@@ -30,19 +30,19 @@ pub struct OwnerPolicy {
 }
 
 impl OwnerPolicy {
-    pub const fn validate(&self) -> Result<(), SpendError> {
+    pub fn validate(&self) -> Result<(), SpendError> {
         if self.period_blocks == 0 {
             return Err(SpendError::InvalidPeriod);
         }
         if self.recovery_delay_blocks == 0 {
             return Err(SpendError::InvalidRecoveryDelay);
         }
-        if self.owner_verifying_key == [0; 32]
-            || self.step_up_verifying_key == [0; 32]
-            || self.recovery_verifying_key == [0; 32]
-            || self.owner_verifying_key == self.step_up_verifying_key
+        if self.owner_verifying_key == self.step_up_verifying_key
             || self.owner_verifying_key == self.recovery_verifying_key
             || self.step_up_verifying_key == self.recovery_verifying_key
+            || VerifyingKey::from_bytes(&self.owner_verifying_key).is_err()
+            || VerifyingKey::from_bytes(&self.step_up_verifying_key).is_err()
+            || VerifyingKey::from_bytes(&self.recovery_verifying_key).is_err()
         {
             return Err(SpendError::InvalidAuthorityKey);
         }
@@ -164,12 +164,12 @@ pub fn apply_recovery(
     if request.activation_height.get() < earliest {
         return Err(SpendError::RecoveryDelayNotSatisfied);
     }
-    if request.new_owner_verifying_key == [0; 32]
-        || request.new_step_up_verifying_key == [0; 32]
-        || request.new_recovery_verifying_key == [0; 32]
-        || request.new_owner_verifying_key == request.new_step_up_verifying_key
+    if request.new_owner_verifying_key == request.new_step_up_verifying_key
         || request.new_owner_verifying_key == request.new_recovery_verifying_key
         || request.new_step_up_verifying_key == request.new_recovery_verifying_key
+        || VerifyingKey::from_bytes(&request.new_owner_verifying_key).is_err()
+        || VerifyingKey::from_bytes(&request.new_step_up_verifying_key).is_err()
+        || VerifyingKey::from_bytes(&request.new_recovery_verifying_key).is_err()
     {
         return Err(SpendError::InvalidAuthorityKey);
     }
