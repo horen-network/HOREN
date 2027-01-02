@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn final_reward_is_clamped_to_exact_cap_and_then_zero() {
         let p = HOREN_MONETARY_PARAMETERS;
-        let almost_full = Amount::from_units(MAXIMUM_SUPPLY.units() - 1);
+        let before_final_block = Amount::from_units(MAXIMUM_SUPPLY.units() - 436_800);
         assert_eq!(
             p.block_subsidy_from_total_issued(BlockHeight::new(MINING_ISSUANCE_TERMINAL_HEIGHT), almost_full),
             Ok(Amount::from_units(1))
