@@ -28,7 +28,7 @@ pub async fn run(config: NodeConfig) -> Result<()> {
     let chain_store = ChainStore::open(&chain_path)
         .with_context(|| format!("cannot open chain database {}", chain_path.display()))?;
 
-    let mut swarm = build_swarm(identity, network.network_id())
+    let mut swarm = build_swarm(identity, network.network_id(), network.genesis_hash())
         .context("cannot construct authenticated libp2p swarm")?;
     let topics = HorenTopics::new(network.network_id());
     topics
