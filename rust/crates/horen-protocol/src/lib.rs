@@ -455,7 +455,7 @@ impl Default for ChainState {
             orchard_frontier,
             orchard_root,
             orchard_tree_size: 0,
-            total_issued: Amount::ZERO,
+            total_issued: Amount::from_units(0),
         }
     }
 }
