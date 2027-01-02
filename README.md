@@ -18,7 +18,7 @@ Funds should be protected by owner-defined spending limits, additional authoriza
 
 ### Monetary policy and Founder Allocation
 
-The approved project direction is a hard-capped supply, with post-genesis block subsidy paid only to miners. The founder has approved a one-time allocation of **10% of the eventual hard maximum supply**, created at Genesis and **fully spendable from Genesis with no vesting**. This allocation is inside—not in addition to—the same hard supply cap. The exact maximum supply, atomic-unit amount, and Genesis recipient commitment remain unresolved; the allocation is not implemented or activated.
+The v0.1 engineering profile now fixes a 21,000,000 HOREN hard cap, 100,000,000 atomic units per HOREN, a one-time 2,100,000 HOREN founder allocation (10%) fully spendable from Genesis with no vesting, and an 18,900,000 HOREN miner issuance budget. The initial subsidy is 9 HOREN with 1,051,200-block halvings. These constants are implemented in code, but no network-specific founder commitment, Genesis ID, or public network has been activated.
 
 ### Founder Sovereign Recovery
 
@@ -36,11 +36,11 @@ The experimental Rust workspace includes RandomX verification primitives, a cand
 
 This is not yet a complete validating node: incoming headers and blocks are not accepted into chain state, and full download scheduling, block-body validation, reorganization-aware synchronization, mempool, operational RPC, and end-to-end multi-node testing remain incomplete. The Rust workspace has not yet been verified by a working Rust toolchain in the current development environment.
 
-The production shielded proof system, authenticated note tree, wallet and scanner, audited key derivation, Founder Recovery, reproducible Genesis Block, final monetary constants, anonymous credential system, PRP, and complete Self-Defending Money enforcement are not implemented.
+The deterministic Genesis v2 descriptor/builder, hard-cap monetary profile, branch-aware RandomX key schedule, bounded local nonce miner, transaction count-committing Merkle root, state Merkle-set root, and branch-derived block acceptance/storage path now have prototype implementations and authored tests. Production Orchard transaction parsing/proof generation, wallet and note scanner, authenticated note membership proofs, production node verifier wiring, anonymous credential system, PRP, and complete Self-Defending Money enforcement remain incomplete.
 
 ## Monetary and PRP specification
 
-See [Monetary and PRP Profile v1](docs/architecture/monetary-prp-profile-v1.md) for approved economic direction, invariants, unresolved parameters, open-source research references, and activation gates. Earlier example values are not frozen consensus constants.
+See [Consensus Profile v0.1](docs/consensus/consensus-profile-v0.1-proposal.md) for the frozen engineering constants and activation gates, and [Monetary and PRP Profile v1](docs/architecture/monetary-prp-profile-v1.md) for the wider economic direction and PRP design. The v0.1 profile is not yet a launched network.
 
 ## Founder Allocation and recovery specifications
 
@@ -86,4 +86,4 @@ This repository contains third-party source components. Their original copyright
 
 ## Genesis construction status
 
-The proposed genesis-block and first-start lifecycle is documented in [Genesis Block and Bootstrap ADR Draft v0.1](docs/architecture/genesis-block-bootstrap-adr-v0.1-draft.md). It is explicitly non-normative: genesis payload/state commitment algorithms, RandomX genesis semantics, exact monetary constants, and founder-allocation proof construction remain unresolved. The node must not initialize or advertise a network from placeholder configuration.
+The current v0.1 Genesis implementation is described in [Consensus Profile v0.1](docs/consensus/consensus-profile-v0.1-proposal.md) and the deterministic vector at [genesis-v2.json](docs/consensus/vectors/v0.1/genesis-v2.json). Genesis v2 is a deterministic unmined anchor (nonce zero); RandomX mining begins at height one. The node configuration requires a 124-byte v2 descriptor. A production founder proof, network-specific public inputs, Rust build/test verification, and multi-node synchronization tests are still required before launch.
