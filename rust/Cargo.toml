@@ -14,12 +14,13 @@ members = [
     "crates/horen-wallet",
     "crates/horen-mempool",
     "crates/horen-rpc",
+    "crates/horen-prp",
 ]
 
 [workspace.package]
 edition = "2024"
 license = "MIT"
-rust-version = "1.91"
+rust-version = "1.95"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

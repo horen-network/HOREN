@@ -1,0 +1,17 @@
+[package]
+name = "horen-prp"
+version = "0.1.0"
+description = "Disabled-by-default HOREN private participant credential and deterministic redistribution primitives"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+affinidi-bbs = "=0.5.0"
+blake3 = "=1.8.9"
+drand = "=0.8.0"
+hex = "0.4"
+horen-primitives = { path = "../horen-primitives" }
+
+[lints]
+workspace = true
