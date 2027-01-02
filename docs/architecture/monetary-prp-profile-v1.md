@@ -2,7 +2,7 @@
 
 > **Supersession note (2027-01-02):** For founder allocation, hard-cap economics, initial miner subsidy, halving interval, and Genesis v2, the frozen engineering decisions in [Consensus Profile v0.1](../consensus/consensus-profile-v0.1-proposal.md) supersede earlier candidate language in this document. The wider PRP and credential design below remains a separate design track.
 
-**Status:** owner-approved economic architecture; numerical consensus parameters remain unapproved.
+**Status:** owner-approved economic architecture; HOREN v0.1 monetary consensus constants are frozen in code, while PRP/credential parameters remain unapproved.
 **Scope:** independent HOREN Layer 1. This document does not authorize public testnet, mainnet, real-funds use, or PRP activation.
 
 ## 1. Approved decisions
