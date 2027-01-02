@@ -1416,8 +1416,21 @@ mod tests {
     }
 
     fn hex_array<const N: usize>(value: &str) -> [u8; N] {
-        let bytes = hex::decode(value).unwrap();
-        bytes.try_into().unwrap()
+        fn nibble(byte: u8) -> u8 {
+            match byte {
+                b'0'..=b'9' => byte - b'0',
+                b'a'..=b'f' => byte - b'a' + 10,
+                b'A'..=b'F' => byte - b'A' + 10,
+                _ => panic!("invalid hexadecimal test vector"),
+            }
+        }
+        let bytes = value.as_bytes();
+        assert_eq!(bytes.len(), N * 2);
+        let mut out = [0u8; N];
+        for index in 0..N {
+            out[index] = (nibble(bytes[index * 2]) << 4) | nibble(bytes[index * 2 + 1]);
+        }
+        out
     }
 
     #[test]
