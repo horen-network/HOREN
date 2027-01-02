@@ -1158,6 +1158,6 @@ mod tests {
 
         assert!(state.contains_nullifier(&Hash32::new([1; 32])));
         assert!(state.contains_nullifier(&Hash32::new([3; 32])));
-        assert!(state.storage_entries().iter().all(|(key, _)| key.as_slice() != &[0x03]));
+        assert_eq!(state.total_issued(), Amount::from_units(0));
     }
 }
