@@ -271,6 +271,16 @@ impl WalletChainTracker {
         self.commitments.get(usize::try_from(position).ok()?).copied()
     }
 
+    /// Return the root of the wallet's current canonical commitment sequence.
+    pub fn orchard_anchor(&self) -> Result<Hash32, WalletError> {
+        let frontier = horen_shielded::append_orchard_commitments(
+            &horen_shielded::empty_orchard_frontier(),
+            &self.commitments,
+        ).map_err(|_| WalletError::InvalidWitnessPosition)?;
+        horen_shielded::orchard_tree_root(&frontier)
+            .map_err(|_| WalletError::InvalidWitnessPosition)
+    }
+
     /// Rebuild a witness from the current canonical commitment sequence.
     pub fn witness(&self, position: u64) -> Result<orchard::tree::MerklePath, WalletError> {
         orchard_tree_witness(&self.commitments, position)
@@ -402,7 +412,9 @@ impl Wallet {
             return Err(WalletTransactionError::TooManyInputs);
         }
 
-        let mut builder = new_ironwood_transaction_builder_at(tracker_tip_anchor(tracker))
+        let anchor = tracker.orchard_anchor()
+            .map_err(|_| WalletTransactionError::ProofConstructionFailed)?;
+        let mut builder = new_ironwood_transaction_builder_at(anchor)
             .map_err(|_| WalletTransactionError::ProofConstructionFailed)?;
         let mut nullifiers = Vec::with_capacity(selected.len());
         for (position, note) in selected {
@@ -453,12 +465,6 @@ impl Wallet {
             proof,
         ).map_err(|_| WalletTransactionError::InvalidGeneratedTransaction)
     }
-}
-
-fn tracker_tip_anchor(tracker: &WalletChainTracker) -> Hash32 {
-    // The tracker is a wallet-side copy of the canonical commitment tree.
-    // Recompute the root from all leaves through the consensus adapter.
-    horen_shielded::orchard_tree_root_from_wallet_tracker_placeholder(tracker)
 }
 
 /// Encrypted local backup of a BIP-39 phrase. The format uses Argon2id and
