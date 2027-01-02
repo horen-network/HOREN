@@ -6,7 +6,7 @@
 //! branch-local nullifier, Orchard note-tree, and issuance state. The reviewed
 //! Ironwood proof verifier is supplied by the horen-shielded adapter.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 
 use horen_primitives::{Amount, BlockHeight, Hash32, NetworkId};
@@ -428,6 +428,7 @@ pub trait ProofVerifier {
 pub struct ChainState {
     spent_nullifiers: HashSet<Hash32>,
     output_commitments: HashSet<Hash32>,
+    note_commitments: Vec<Hash32>,
     orchard_frontier: Vec<u8>,
     orchard_root: Hash32,
     orchard_tree_size: u64,
@@ -452,6 +453,7 @@ impl Default for ChainState {
         Self {
             spent_nullifiers: HashSet::new(),
             output_commitments: HashSet::new(),
+            note_commitments: Vec::new(),
             orchard_frontier,
             orchard_root,
             orchard_tree_size: 0,
@@ -477,6 +479,7 @@ impl ChainState {
         let mut seen_outputs = HashSet::new();
         let mut issuance_seen = false;
         let mut orchard_frontier_seen = false;
+        let mut note_commitments = BTreeMap::<u64, Hash32>::new();
 
         for (key, value) in entries {
             match key.as_slice() {
@@ -507,6 +510,18 @@ impl ChainState {
                     state.total_issued = Amount::from_units(u128::from_le_bytes(bytes));
                     issuance_seen = true;
                 }
+                [0x03, rest @ ..] if rest.len() == 8 => {
+                    if value.len() != 32 {
+                        return Err(StateDecodeError::InvalidValue);
+                    }
+                    let index = u64::from_le_bytes(rest.try_into()
+                        .map_err(|_| StateDecodeError::InvalidKey)?);
+                    let bytes: [u8; 32] = value.as_slice().try_into()
+                        .map_err(|_| StateDecodeError::InvalidValue)?;
+                    if note_commitments.insert(index, Hash32::new(bytes)).is_some() {
+                        return Err(StateDecodeError::DuplicateEntry);
+                    }
+                }
                 [0x05] => {
                     if orchard_frontier_seen {
                         return Err(StateDecodeError::DuplicateEntry);
@@ -522,6 +537,31 @@ impl ChainState {
             }
         }
 
+        let mut ordered_notes = Vec::with_capacity(note_commitments.len());
+        for (expected_index, (index, commitment)) in note_commitments.into_iter().enumerate() {
+            if index != expected_index as u64 || !seen_outputs.contains(&commitment) {
+                return Err(StateDecodeError::InvalidOrchardFrontier);
+            }
+            ordered_notes.push(commitment);
+        }
+        if ordered_notes.len() != seen_outputs.len() {
+            return Err(StateDecodeError::InvalidOrchardFrontier);
+        }
+        if !orchard_frontier_seen && !ordered_notes.is_empty() {
+            return Err(StateDecodeError::InvalidOrchardFrontier);
+        }
+        let rebuilt_frontier = horen_shielded::append_orchard_commitments(
+            &horen_shielded::empty_orchard_frontier(),
+            &ordered_notes,
+        ).map_err(|_| StateDecodeError::InvalidOrchardFrontier)?;
+        if orchard_frontier_seen && rebuilt_frontier != state.orchard_frontier {
+            return Err(StateDecodeError::InvalidOrchardFrontier);
+        }
+        state.orchard_frontier = rebuilt_frontier;
+        state.orchard_root = horen_shielded::orchard_tree_root(&state.orchard_frontier)
+            .map_err(|_| StateDecodeError::InvalidOrchardFrontier)?;
+        state.orchard_tree_size = ordered_notes.len() as u64;
+        state.note_commitments = ordered_notes;
         state.spent_nullifiers = seen_nullifiers;
         state.output_commitments = seen_outputs;
         Ok(state)
@@ -603,7 +643,7 @@ impl ChainState {
     /// This is an internal prototype schema.
     pub fn storage_entries(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
         let mut entries = Vec::with_capacity(
-            self.spent_nullifiers.len() + self.output_commitments.len() + 3,
+            self.spent_nullifiers.len() + self.output_commitments.len() + self.note_commitments.len() + 3,
         );
         for item in &self.spent_nullifiers {
             let mut key = Vec::with_capacity(33);
@@ -616,6 +656,12 @@ impl ChainState {
             key.push(0x02);
             key.extend_from_slice(item.as_bytes());
             entries.push((key, vec![1]));
+        }
+        for (index, commitment) in self.note_commitments.iter().enumerate() {
+            let mut key = Vec::with_capacity(9);
+            key.push(0x03);
+            key.extend_from_slice(&(index as u64).to_le_bytes());
+            entries.push((key, commitment.as_bytes().to_vec()));
         }
         entries.push((vec![0x04], self.total_issued.units().to_le_bytes().to_vec()));
         entries.push((vec![0x05], self.orchard_frontier.clone()));
@@ -655,6 +701,7 @@ impl ChainState {
         let size = horen_shielded::orchard_tree_size(&frontier)
             .map_err(|_| ApplyError::InvalidProof)?;
         self.output_commitments.extend(output_commitments.iter().copied());
+        self.note_commitments.extend(output_commitments.iter().copied());
         self.orchard_frontier = frontier;
         self.orchard_root = root;
         self.orchard_tree_size = size;
@@ -712,6 +759,7 @@ impl ChainState {
             .extend(transaction.nullifiers.iter().copied());
         self.output_commitments
             .extend(transaction.output_commitments.iter().copied());
+        self.note_commitments.extend(transaction.output_commitments.iter().copied());
         self.orchard_frontier = frontier;
         self.orchard_root = root;
         self.orchard_tree_size = size;
