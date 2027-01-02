@@ -86,7 +86,7 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
                         info!(%peer_id, ?endpoint, "peer connection established");
-                        if peers_requested.insert(peer_id) {
+                        if peers_requested.insert(peer_id.clone()) {
                             match build_locator(&chain_store, network.genesis_hash()) {
                                 Ok(locator) => {
                                     let request = GetHeadersRequest {
