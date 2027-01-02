@@ -22,6 +22,8 @@ pub enum PrpError {
     Disabled,
     InvalidBeaconChain,
     InvalidBeacon,
+    InvalidSnapshot,
+    CredentialProofTooLarge,
     WrongBeaconRound,
     InvalidIssuerKey,
     InvalidCredential,
@@ -178,7 +180,12 @@ impl PrpVerifier {
         presentation: &CredentialPresentation,
     ) -> Result<VerifiedParticipant, PrpError> {
         if snapshot.network_id != self.network_id || presentation.epoch_id != snapshot.epoch_id {
-            return Err(PrpError::InvalidCredential);
+            return Err(PrpError::InvalidSnapshot);
+        }
+        if presentation.proof_bytes.is_empty() || presentation.proof_bytes.len() > 16 * 1024
+            || presentation.pseudonym_bytes.len() != 48
+        {
+            return Err(PrpError::CredentialProofTooLarge);
         }
         if presentation.payout_commitment == Hash32::new([0; 32]) {
             return Err(PrpError::InvalidCredential);
@@ -232,6 +239,9 @@ impl PrpVerifier {
         snapshot: &PrpSnapshot,
         beacon: &Beacon,
     ) -> Result<VerifiedRandomness, PrpError> {
+        if snapshot.network_id != self.network_id {
+            return Err(PrpError::InvalidSnapshot);
+        }
         self.beacon_verifier.verify_round(snapshot.beacon_round, beacon)
     }
 
@@ -243,6 +253,9 @@ impl PrpVerifier {
         randomness: &VerifiedRandomness,
         participants: &[VerifiedParticipant],
     ) -> Result<Distribution, PrpError> {
+        if snapshot.network_id != self.network_id {
+            return Err(PrpError::InvalidSnapshot);
+        }
         if randomness.chain_hash != self.beacon_verifier.chain_hash()
             || randomness.round != snapshot.beacon_round
         {
