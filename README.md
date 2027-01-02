@@ -36,7 +36,7 @@ The Rust workspace now includes a proof-verified Genesis v2 builder, frozen hard
 
 The node runtime now validates remote headers with branch-derived RandomX keys, requests corresponding block bodies, performs full consensus, shielded transaction and coinbase validation, stores accepted blocks, and activates higher-work branches through the existing atomic chain store. It includes a full canonical-chain verification command. A local testnet generator creates two independent loopback node configurations, real Orchard Genesis/miner coinbase proofs, and two RandomX-mined blocks, the second containing a real private transfer; a launch script starts both nodes, waits for synchronization, then runs full chain verification.
 
-This remains an experimental protocol implementation. The local testnet workflow and Rust tests have been authored but not executed in this environment because cargo/rustc are unavailable. No public testnet or production network has been launched. Wallet key derivation/recovery UX, long-term witness retention and note scanning over full P2P history, RPC/mempool, anonymous credentials, PRP, and complete Self-Defending Money enforcement remain unfinished.
+This remains an experimental protocol implementation. The local testnet workflow and Rust tests have been authored but not executed in this environment because cargo/rustc are unavailable. No public testnet or production network has been launched. The workspace now contains an initial wallet core (BIP-39/ZIP-32 testnet key hierarchy, encrypted mnemonic/checkpoint backups, canonical block scanning, witness journal, Orchard transaction construction and fee estimation), a bounded mempool and local authenticated RPC, gossipsub validation/peer scoring, a BBS+ credential issuance/presentation prototype, a pinned-dr​​and verifier and deterministic PRP payout calculator. These additions are not yet compiled or integrated into a verified end-to-end network. Mainnet key parameters, SLIP-39, durable note storage, complete Sybil/Eclipse protection, consensus-bound Self-Defending Money, decentralized credential issuance, on-chain PRP funding/payouts, independent crypto audit and full adversarial test runs remain unfinished.
 
 ## Monetary and PRP specification
 
@@ -65,8 +65,14 @@ See [Consensus Profile v0.1](docs/consensus/consensus-profile-v0.1-proposal.md) 
 | `rust/crates/horen-pow` | Pinned upstream RandomX verifier and delayed branch-relative key schedule |
 | `rust/crates/horen-storage` | Experimental persistent block index, atomic genesis initialization primitive, state journal, undo records, and work-based reorg |
 | `rust/crates/horen-network` | Bounded P2P codecs and experimental libp2p transport builder |
-| `rust/crates/horen-node` | Node process, persistent identity, validated block sync, local testnet generation, and canonical-chain verification |
-| `rust/` | Independent experimental validating-node workspace; build and runtime tests not yet verified |
+| `rust/crates/horen-node` | Node process, persistent identity, validated block sync, RPC/mempool integration, reconnect and peer-scoring foundation, local testnet generation, and canonical-chain verification |
+| `rust/crates/horen-wallet` | BIP-39/ZIP-32 testnet key hierarchy, encrypted backups/checkpoints, private scanning, witness journal, Orchard transaction construction and fee estimation |
+| `rust/crates/horen-mempool` | Bounded transaction admission, fee/expiry/anchor checks and nullifier conflict tracking |
+| `rust/crates/horen-rpc` | Authenticated loopback HTTP status, mempool and transaction submission API |
+| `rust/crates/horen-policy` | Ed25519 owner/step-up authorization and owner-held delayed recovery primitives; not consensus-integrated |
+| `rust/crates/horen-prp` | BBS+ credential prototype, pinned drand verification and deterministic disabled-by-default payout calculation |
+| `rust/` | Independent experimental validating-node workspace pinned to Rust 1.95.0; build and runtime tests not yet verified |
+| `tools/consensus-vectors/` | Independent Python monetary schedule and canonical transaction-envelope reference vectors |
 | `tools/horen_spec/`, `tests/horen_spec/` | Manifest validator and regression tests |
 
 ## Validate the current specification
