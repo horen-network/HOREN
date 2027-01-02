@@ -106,6 +106,9 @@ impl NodeConfig {
             bail!("genesis_body is not in canonical encoding");
         }
         let founder_coinbase = body.coinbase().context("genesis body must contain the founder coinbase")?;
+        if !body.transactions().is_empty() {
+            bail!("genesis body cannot contain ordinary transactions");
+        }
         if founder_coinbase.network_id() != configured_network_id
             || founder_coinbase.height().get() != 0
             || founder_coinbase.output_commitments().len() != 1
