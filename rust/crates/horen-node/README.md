@@ -12,6 +12,10 @@ This crate adds the first executable HOREN process, `horend`, and the supervised
 - Long-running Tokio Swarm event loop, listener lifecycle, bootstrap dialing, Identify address insertion into Kademlia, and network-scoped Gossipsub subscriptions.
 - Network-scoped Identify and Kademlia protocol names derived from the configured 128-bit network ID, preventing accidental cross-network DHT participation.
 - Bounded frame decoding of gossip announcements; received messages are logged as untrusted and are not treated as validated chain data.
+- Network-scoped libp2p request/response substreams with a length-bounded HOREN frame codec.
+- Persistent `chain.redb` database opened by the node; startup refuses a non-empty local chain whose canonical genesis differs from the configured genesis hash.
+- Initial `GetHeaders` locator request to each newly connected peer; the node can serve bounded canonical header batches and canonical block bodies from its local validated store.
+- Explicit rejection of malformed, unsupported, unknown, and non-canonical block requests.
 - Ctrl-C shutdown.
 
 ## Build and first run
@@ -32,4 +36,4 @@ The generated template intentionally leaves consensus/network identifiers blank.
 
 The identity file contains a private node key. Protect and back up the data directory; do not commit it, upload it, or share it. The key is not encrypted at rest; filesystem permissions are the protection in this stage.
 
-The current runtime establishes authenticated peer transports and discovery plumbing. It does **not** yet implement HOREN application-level request/response, block synchronization, mempool, RPC, or consensus validation of incoming gossip. Gossipsub is used for discovery/announcements only. No public testnet or production-readiness claim follows from this executable alone.
+The current runtime now has request/response transport, requests header batches from connected peers, and serves canonical headers and blocks already present in its local database. It does **not** yet validate downloaded headers against parent ancestry and RandomX, schedule/download missing blocks, validate block bodies against consensus state, insert received blocks, perform reorg-aware synchronization, or bootstrap a canonical genesis. Therefore this is sync plumbing and serving support, not completed chain synchronization. Mempool, RPC, and consensus validation of incoming gossip are also not implemented. Gossipsub remains an announcement/relay channel only. No public testnet or production-readiness claim follows from this executable alone.
