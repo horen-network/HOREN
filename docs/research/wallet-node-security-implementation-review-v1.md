@@ -34,12 +34,15 @@ Useful mechanisms: deterministic mnemonic restoration, separation of spend and v
 Useful mechanism: maintained BIP-39 encoding/validation and seed derivation with zeroization support. The library does not implement SLIP-39 threshold backup shares. Do not write a custom mnemonic or Shamir implementation as a shortcut.
 
 **Orchard 0.17.0 — MIT OR Apache-2.0.** Reference: https://github.com/zcash/orchard/tree/0.17.0  
-Useful mechanisms: ZIP-32 Orchard spending-key derivation, full/incoming viewing keys, indexed address derivation, note decryption and nullifier derivation. The HOREN dependency is already pinned for shielded transactions, but the current HOREN wallet crate does not exist. Orchard 0.17.0's `zeroize` feature zeroizes spending and spend-authorizing keys; view-key handling still needs an explicit memory-lifetime design.
+Useful mechanisms: ZIP-32 Orchard spending-key derivation, full/incoming viewing keys, indexed address derivation, note decryption and nullifier derivation. HOREN now has an initial testnet-only wallet crate using these APIs. Orchard 0.17.0's `zeroize` feature zeroizes spending and spend-authorizing keys; view-key handling still needs an explicit memory-lifetime design.
+
+**slip39-core 0.1.5 — Apache-2.0.** Reference: https://github.com/ironbirdlabs/slip39-core  
+Useful mechanisms: standard SLIP-39 mnemonic share encoding, 2-of-3 Shamir split/recovery, OS CSPRNG, zeroizing secret buffers and published reference vectors. HOREN uses it to split the 256-bit BIP-39 entropy into one group of three shares with a two-share threshold. HOREN fixes the SLIP-39 passphrase to empty and iteration exponent to 1; restore checks the header/cost before decryption. This is a dependency, not copied source.
 
 **Zcash incrementalmerkletree 0.9.2 — MIT OR Apache-2.0.** Reference: https://github.com/zcash/incrementalmerkletree  
 Useful mechanisms: append-only commitment trees and incrementally updatable witnesses. HOREN already uses this at protocol/state level. A wallet must still persist its own note positions, witnesses and rollback checkpoints, and must process every commitment in canonical order.
 
-**Recovery decision boundary:** the existing Founder Sovereign Recovery ADR proposes 256-bit entropy represented as a 24-word BIP-39 phrase plus a 2-of-3 SLIP-39 backup set. The exact HOREN ZIP-32 coin type and SLIP-39 implementation/library are not yet pinned. The coin type must be fixed before a stable public wallet identity is promised. No custom SLIP-39 implementation is permitted.
+**Recovery decision boundary:** the wallet now creates a 24-word BIP-39 phrase from 256-bit entropy and can split that entropy into three standard SLIP-39 shares with a 2-of-3 threshold. The SLIP-39 passphrase is fixed empty because a wrong passphrase is not detectable by the standard; a separate optional BIP-39 passphrase must be supplied at restore and the wallet fingerprint checked. The HOREN ZIP-32 coin type remains provisional testnet-only. No custom SLIP-39 implementation is permitted.
 
 ### 2.2 Node transaction admission and P2P
 
@@ -82,8 +85,8 @@ These foundations do not close the requested features. The repository README exp
 | Requested area | Current state | Required work before it can be marked implemented |
 |---|---|---|
 | Secure key generation and hierarchy | Not implemented as a user wallet | CSPRNG-backed entropy; BIP-39/ZIP-32 derivation; pinned HOREN coin type; purpose-separated keys; zeroized secret lifetimes; deterministic test vectors |
-| Wallet create/restore and mnemonic recovery | Not implemented | Wallet crate, BIP-39 vectors, restore equivalence, wrong-phrase rejection, local encrypted persistence, recovery drill |
-| SLIP-39 2-of-3 backup | Design only | Select maintained interoperable implementation, pin version, published vectors, 2-of-3/1-of-3 and malformed/mixed-share tests; no handwritten SSS |
+| Wallet create/restore and mnemonic recovery | Partially implemented | BIP-39/ZIP-32 testnet wallet, mnemonic restore, encrypted mnemonic backup and SLIP-39 2-of-3 entropy recovery; needs stable mainnet coin type, durable note store, build/test and recovery drill |
+| SLIP-39 2-of-3 backup | Implemented in source; uncompiled | slip39-core 0.1.5, 2-of-3 shares, strict one-group header checks and bounded iteration exponent; still needs upstream-vector interoperability and Rust test execution |
 | Incoming private-payment scanning | Primitive only | Validated canonical block feed, complete historical scan, external/internal IVKs, note ownership records, replay-safe persistence, no trusted indexer assumption |
 | Witness updates and reorgs | Consensus tree/witness primitives only | Persistent wallet witness frontier per note; ordered commitment processing; detach rollback and attach replay; crash-safe checkpoints; deep-reorg and restart tests |
 | Input selection, fees, transaction construction/send | Builder primitives only | Wallet coin selection, fee policy, change, note witness selection, transaction expiry, signing, proof generation, atomic broadcast and failure recovery |
