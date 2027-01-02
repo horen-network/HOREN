@@ -58,7 +58,8 @@ PID2=$!
 
 synced=0
 for _ in $(seq 1 240); do
-  if grep -q "validated and stored synchronized HOREN block" "$LOG2"; then
+  synced_count=$(grep -c "validated and stored synchronized HOREN block" "$LOG2" || true)
+  if [[ "$synced_count" -ge 2 ]]; then
     synced=1
     break
   fi
