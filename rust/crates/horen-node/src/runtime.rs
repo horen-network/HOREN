@@ -248,21 +248,21 @@ fn serve_sync_request(
     network: &NetworkConfig,
     bytes: &[u8],
 ) -> Result<Vec<u8>> {
-    let frame = Frame::decode(network, bytes).context("invalid HOREN frame")?;
+    let frame = Frame::decode(network, bytes).map_err(|error| anyhow::anyhow!("invalid HOREN frame: {error:?}"))?;
     let response = match frame.kind() {
         MessageKind::GetHeaders => {
             let request = GetHeadersRequest::decode(frame.payload())
-                .context("invalid get-headers request")?;
+                .map_err(|error| anyhow::anyhow!("invalid get-headers request: {error:?}"))?;
             let headers = canonical_headers_after(store, &request)?;
             Frame::new(
                 MessageKind::Headers,
-                HeaderBatch { headers }.encode().context("cannot encode header batch")?,
+                HeaderBatch { headers }.encode().map_err(|error| anyhow::anyhow!("cannot encode header batch: {error:?}"))?,
             )
-            .context("cannot construct headers frame")?
+            .map_err(|error| anyhow::anyhow!("cannot construct headers frame: {error:?}"))?
         }
         MessageKind::GetBlock => {
             let request = GetBlockRequest::decode(frame.payload())
-                .context("invalid get-block request")?;
+                .map_err(|error| anyhow::anyhow!("invalid get-block request: {error:?}"))?;
             let Some(record) = store.get_block(request.block_hash)? else {
                 return reject_frame(network, 1, "block not found");
             };
@@ -271,9 +271,10 @@ fn serve_sync_request(
             }
             let mut payload = record.header;
             payload.extend_from_slice(&record.body);
-            BlockMessage::decode(&payload).context("stored canonical block is malformed")?;
+            BlockMessage::decode(&payload)
+                .map_err(|error| anyhow::anyhow!("stored canonical block is malformed: {error:?}"))?;
             Frame::new(MessageKind::Block, payload)
-                .context("cannot construct block frame")?
+                .map_err(|error| anyhow::anyhow!("cannot construct block frame: {error:?}"))?
         }
         _ => return reject_frame(network, 2, "unsupported sync request"),
     };
@@ -328,11 +329,11 @@ fn reject_frame(network: &NetworkConfig, code: u16, reason: &str) -> Result<Vec<
         reason: reason.to_owned(),
     }
     .encode()
-    .context("cannot encode sync rejection")?;
+    .map_err(|error| anyhow::anyhow!("cannot encode sync rejection: {error:?}"))?;
     Frame::new(MessageKind::Reject, payload)
-        .context("cannot construct sync rejection frame")?
+        .map_err(|error| anyhow::anyhow!("cannot construct sync rejection frame: {error:?}"))?
         .encode(network)
-        .context("cannot encode sync rejection frame")
+        .map_err(|error| anyhow::anyhow!("cannot encode sync rejection frame: {error:?}"))
 }
 
 use horen_network::HorenBehaviourEvent;
