@@ -74,6 +74,9 @@ pub async fn run(config: NodeConfig) -> Result<()> {
 
     match chain_store.tip()? {
         Some(tip) => {
+            if chain_store.canonical_hash(tip.height)? != Some(tip.hash) {
+                bail!("stored tip does not match the canonical height index");
+            }
             let local_genesis = chain_store.canonical_hash(0)?
                 .context("local chain has a tip but no canonical genesis index")?;
             if local_genesis != network.genesis_hash() {
