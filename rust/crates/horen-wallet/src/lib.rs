@@ -32,6 +32,8 @@ pub const PROVISIONAL_TESTNET_COIN_TYPE: u32 = 1;
 pub const DEFAULT_ACCOUNT: u32 = 0;
 pub const WALLET_ENTROPY_BYTES: usize = 32;
 pub const MAX_TRACKED_COMMITMENTS: u64 = 1u64 << 32;
+pub const MAX_WALLET_JOURNAL_BLOCKS: u64 = 1_000_000;
+pub const MAX_WALLET_CHECKPOINT_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct Wallet {
     spending_key: SpendingKey,
@@ -67,6 +69,9 @@ pub enum WalletError {
     UnknownOrNonTipBlock,
     InvalidWitnessPosition,
     ShieldedScanFailed,
+    InvalidCheckpoint,
+    CheckpointTooLarge,
+    WrongGenesis,
 }
 
 impl Wallet {
@@ -221,6 +226,7 @@ struct AppliedBlock {
 /// with wallet note records before claiming crash-safe witness recovery.
 #[derive(Clone, Debug)]
 pub struct WalletChainTracker {
+    genesis_hash: Hash32,
     height: u64,
     tip: Hash32,
     commitments: Vec<Hash32>,
@@ -230,7 +236,7 @@ pub struct WalletChainTracker {
 impl WalletChainTracker {
     /// Start at a consensus-verified Genesis block.
     pub fn from_genesis(genesis_hash: Hash32) -> Self {
-        Self { height: 0, tip: genesis_hash, commitments: Vec::new(), journal: Vec::new() }
+        Self { genesis_hash, height: 0, tip: genesis_hash, commitments: Vec::new(), journal: Vec::new() }
     }
 
     /// Append commitments from the next validated canonical block, in exact
