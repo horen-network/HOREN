@@ -1344,6 +1344,12 @@ mod tests {
     use horen_consensus::{BlockHeader, PowTarget, ProofOfWork, PowError};
     use horen_primitives::{Amount, BlockHeight, NetworkId};
     use horen_protocol::{ProofVerifier, ShieldedTransaction};
+    use horen_shielded::{
+        bundle_public_effects, create_local_testnet_founder, decode_ironwood_bundle,
+        decrypt_ironwood_outputs, derive_note_nullifier, new_ironwood_transaction_builder_at,
+        note_value_from_amount, orchard_tree_witness, testnet_full_viewing_key,
+        testnet_incoming_viewing_key, testnet_spend_authorizing_key, IronwoodProver,
+    };
 
     struct AlwaysAccept;
     impl ProofVerifier for AlwaysAccept {
@@ -2267,4 +2273,102 @@ mod tests {
         assert_eq!(validate_block(&header, &body, context(), 720, &parent, &FixedPow, &Reject),
             Err(BlockValidationError::Transaction(ApplyError::InvalidProof)));
     }
+    #[test]
+    fn real_ironwood_private_transfer_verifies_anchor_fee_and_nullifier_replay() {
+        let network = NetworkId::new([0x51; 16]);
+        let amount = horen_consensus::FOUNDER_ALLOCATION;
+        let prover = IronwoodProver::new();
+        let mut rng = rand::rng();
+        let (secret_key, pending_coinbase, founder_commitment) =
+            create_local_testnet_founder(&prover, amount, &mut rng).unwrap();
+        let descriptor = GenesisDescriptorV2::new(
+            network,
+            1_800_000_000,
+            horen_consensus::INITIAL_POW_TARGET,
+            [0x52; 32],
+            founder_commitment,
+        );
+        let descriptor_commitment = descriptor.descriptor_commitment().unwrap();
+        let founder_proof = prover.prove_prepared_coinbase(
+            pending_coinbase,
+            network,
+            descriptor_commitment,
+            BlockHeight::new(0),
+            amount,
+            &mut rng,
+        ).unwrap();
+        let founder_coinbase = CoinbaseTransaction::new(
+            network, BlockHeight::new(0), vec![founder_commitment], founder_proof.clone(),
+        ).unwrap();
+        let verifier = IronwoodConsensusVerifier::new(&descriptor).unwrap();
+        let genesis = build_genesis_v2(&descriptor, founder_coinbase, &verifier).unwrap();
+        let mut state = genesis.state;
+
+        let fvk = testnet_full_viewing_key(secret_key).unwrap();
+        let ivk = testnet_incoming_viewing_key(secret_key).unwrap();
+        let decrypted = decrypt_ironwood_outputs(&founder_proof, &[ivk]).unwrap();
+        assert_eq!(decrypted.len(), 1);
+        let note = decrypted[0].note.clone();
+        let recipient = decrypted[0].recipient;
+        let note_nullifier = derive_note_nullifier(&note, &fvk);
+        let note_position = state.note_position(&founder_commitment).unwrap();
+        let witness = orchard_tree_witness(state.note_commitments(), note_position).unwrap();
+
+        let fee = Amount::from_units(1_000);
+        let output_amount = Amount::from_units(amount.units() - fee.units());
+        let mut builder = new_ironwood_transaction_builder_at(state.orchard_anchor()).unwrap();
+        builder.add_spend(fvk, note, witness).unwrap();
+        builder.add_output(
+            None,
+            recipient,
+            note_value_from_amount(output_amount).unwrap(),
+            [0u8; 512],
+        ).unwrap();
+
+        let ask = testnet_spend_authorizing_key(secret_key).unwrap();
+        let proof_bytes = prover.prove_transaction(
+            builder,
+            network,
+            descriptor_commitment,
+            BlockHeight::new(100),
+            &[ask],
+            &mut rng,
+        ).unwrap().unwrap();
+        let bundle = decode_ironwood_bundle(&proof_bytes).unwrap();
+        let (nullifiers, outputs) = bundle_public_effects(&bundle);
+        assert!(nullifiers.contains(&note_nullifier));
+        let transaction = ShieldedTransaction::new(
+            network,
+            BlockHeight::new(100),
+            fee,
+            nullifiers,
+            outputs,
+            proof_bytes,
+        ).unwrap();
+
+        let parent_anchor = state.orchard_anchor();
+        let mut wrong_anchor_state = state.clone();
+        assert_eq!(
+            wrong_anchor_state.apply_transaction(
+                &transaction, network, BlockHeight::new(1),
+                Hash32::new([0x99; 32]), &verifier,
+            ),
+            Err(ApplyError::InvalidProof),
+        );
+        assert_eq!(wrong_anchor_state.state_commitment(), state.state_commitment());
+
+        state.apply_transaction(
+            &transaction, network, BlockHeight::new(1), parent_anchor, &verifier,
+        ).unwrap();
+        assert_eq!(state.orchard_tree_size(), 2);
+        assert!(state.contains_nullifier(&note_nullifier));
+        assert_eq!(
+            state.apply_transaction(
+                &transaction, network, BlockHeight::new(2), parent_anchor, &verifier,
+            ),
+            Err(ApplyError::AlreadySpent),
+        );
+    }
+
+
 }
