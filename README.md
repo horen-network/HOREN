@@ -18,7 +18,7 @@ Funds should be protected by owner-defined spending limits, additional authoriza
 
 ### Monetary policy and Founder Allocation
 
-The v0.1 engineering profile now fixes a 21,000,000 HOREN hard cap, 100,000,000 atomic units per HOREN, a one-time 2,100,000 HOREN founder allocation (10%) fully spendable from Genesis with no vesting, and an 18,900,000 HOREN miner issuance budget. The initial subsidy is 9 HOREN with 1,051,200-block halvings. These constants are implemented in code, but no network-specific founder commitment, Genesis ID, or public network has been activated.
+The v0.1 engineering profile now fixes a 21,000,000 HOREN hard cap, 100,000,000 atomic units per HOREN, a one-time 2,100,000 HOREN founder allocation (10%) fully spendable from Genesis with no vesting, and an 18,900,000 HOREN miner issuance budget. The initial subsidy is 9 HOREN with 1,051,200-block halvings; the initial PoW target is 2^240 (65,535 expected hashes). These constants are implemented in code, but no network-specific founder commitment, Genesis ID, or public network has been activated.
 
 ### Founder Sovereign Recovery
 
