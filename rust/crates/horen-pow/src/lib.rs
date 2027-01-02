@@ -2,7 +2,7 @@
 
 //! Upstream RandomX adapter for HOREN's consensus proof-of-work boundary.
 
-use horen_consensus::{PowError, ProofOfWork};
+use horen_consensus::{BlockHeader, PowError, ProofOfWork};
 use horen_primitives::Hash32;
 use randomx_rs::{RandomXCache, RandomXFlag, RandomXVM};
 
@@ -101,9 +101,94 @@ impl ProofOfWork for RandomXEngine {
     }
 }
 
+
+/// Result of a successful local nonce search.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MinedHeader {
+    pub header: BlockHeader,
+    pub digest: Hash32,
+    pub attempts: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MiningError {
+    ZeroAttemptLimit,
+    NonceSpaceExhausted,
+    ProofOfWork(PowError),
+}
+
+/// Search a bounded nonce range using the same ProofOfWork interface used by
+/// consensus verification. Returns Ok(None) when the budget is spent.
+pub fn mine_header_with<P: ProofOfWork>(
+    header: BlockHeader,
+    pow: &P,
+    max_attempts: u64,
+) -> Result<Option<MinedHeader>, MiningError> {
+    if max_attempts == 0 {
+        return Err(MiningError::ZeroAttemptLimit);
+    }
+
+    let mut nonce = header.nonce();
+    for attempt in 1..=max_attempts {
+        let candidate = header.with_nonce(nonce);
+        let digest = pow.digest(&candidate.encode()).map_err(MiningError::ProofOfWork)?;
+        if candidate.target().accepts(&digest) {
+            return Ok(Some(MinedHeader { header: candidate, digest, attempts: attempt }));
+        }
+        if attempt != max_attempts {
+            nonce = nonce.checked_add(1).ok_or(MiningError::NonceSpaceExhausted)?;
+        }
+    }
+    Ok(None)
+}
+
+/// Local RandomX mining entry point. The caller must resolve the key from the
+/// candidate branch using resolve_randomx_key; this function never consults
+/// the active chain or a remote service.
+pub fn mine_header(
+    header: BlockHeader,
+    randomx_key: &[u8],
+    max_attempts: u64,
+) -> Result<Option<MinedHeader>, MiningError> {
+    let engine = RandomXEngine::new(randomx_key)
+        .map_err(|_| MiningError::ProofOfWork(PowError::EngineFailure))?;
+    mine_header_with(header, &engine, max_attempts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    struct AlwaysZero;
+
+    impl ProofOfWork for AlwaysZero {
+        fn digest(&self, _: &[u8]) -> Result<Hash32, PowError> {
+            Ok(Hash32::new([0; 32]))
+        }
+    }
+
+    #[test]
+    fn local_nonce_search_uses_the_consensus_pow_interface() {
+        use horen_consensus::{BlockHeight, PowTarget};
+        use horen_primitives::NetworkId;
+
+        let header = BlockHeader::new(
+            NetworkId::new([1; 16]),
+            BlockHeight::new(1),
+            Hash32::new([2; 32]),
+            120,
+            Hash32::new([3; 32]),
+            Hash32::new([4; 32]),
+            PowTarget::new([0xff; 32]),
+            17,
+        );
+        let mined = mine_header_with(header, &AlwaysZero, 10).unwrap().unwrap();
+        assert_eq!(mined.header.nonce(), 17);
+        assert_eq!(mined.attempts, 1);
+        assert_eq!(mined.digest, Hash32::new([0; 32]));
+        assert_eq!(mine_header_with(header, &AlwaysZero, 0), Err(MiningError::ZeroAttemptLimit));
+    }
 
     #[test]
     fn delayed_key_schedule_boundaries() {
