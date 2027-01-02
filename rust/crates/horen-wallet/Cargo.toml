@@ -1,0 +1,19 @@
+[package]
+name = "horen-wallet"
+version = "0.1.0"
+description = "HOREN Orchard wallet key hierarchy, recovery and reorg-aware scanning primitives"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bip39 = { version = "=2.2.2", default-features = false, features = ["std", "unicode-normalization"] }
+blake3 = "=1.8.9"
+horen-primitives = { path = "../horen-primitives" }
+horen-shielded = { path = "../horen-shielded" }
+orchard = { version = "=0.17.0", default-features = false, features = ["std", "zeroize"] }
+rand = "=0.10.2"
+zeroize = "=1.8.2"
+
+[lints]
+workspace = true

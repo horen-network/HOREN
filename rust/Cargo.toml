@@ -11,6 +11,7 @@ members = [
     "crates/horen-network",
     "crates/horen-shielded",
     "crates/horen-node",
+    "crates/horen-wallet",
 ]
 
 [workspace.package]
