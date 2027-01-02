@@ -139,6 +139,7 @@ fn create_local_testnet(config_path: &Path) -> Result<()> {
         ],
         bootstrap_peers: Vec::new(),
     };
+    config1.validate().map_err(|error| anyhow::anyhow!("generated node 1 config failed validation: {error:#}"))?;
     let config2 = config::NodeConfig {
         network_id: hex::encode(network_id.as_bytes()),
         magic: hex::encode(magic),
@@ -154,6 +155,7 @@ fn create_local_testnet(config_path: &Path) -> Result<()> {
         ],
         bootstrap_peers: vec![format!("/ip4/127.0.0.1/tcp/30333/p2p/{node1_peer}")],
     };
+    config2.validate().map_err(|error| anyhow::anyhow!("generated node 2 config failed validation: {error:#}"))?;
     write_new_file(&config1_path, toml::to_string_pretty(&config1)?.as_bytes())?;
     write_new_file(&config2_path, toml::to_string_pretty(&config2)?.as_bytes())?;
 
