@@ -787,6 +787,37 @@ fn merkle_set_root(
 mod tests {
     use super::*;
 
+    #[test]
+    fn orchard_note_tree_anchor_is_persisted_and_branch_local() {
+        let mut state = ChainState::default();
+        let empty_anchor = state.orchard_anchor();
+        assert_eq!(state.orchard_tree_size(), 0);
+        state.apply_coinbase_outputs(&[Hash32::new([0x61; 32])]).unwrap();
+        assert_ne!(state.orchard_anchor(), empty_anchor);
+        assert_eq!(state.orchard_tree_size(), 1);
+
+        let recovered = ChainState::from_storage_entries(state.storage_entries()).unwrap();
+        assert_eq!(recovered.orchard_anchor(), state.orchard_anchor());
+        assert_eq!(recovered.orchard_tree_size(), 1);
+        assert_eq!(recovered.state_commitment(), state.state_commitment());
+    }
+
+    #[test]
+    fn malformed_persisted_orchard_frontier_is_rejected() {
+        let mut state = ChainState::default();
+        state.apply_coinbase_outputs(&[Hash32::new([0x62; 32])]).unwrap();
+        let mut entries = state.storage_entries();
+        let frontier = entries.iter_mut().find(|(key, _)| key == &vec![0x05]).unwrap();
+        frontier.1.push(0);
+        assert_eq!(
+            ChainState::from_storage_entries(entries),
+            Err(StateDecodeError::InvalidOrchardFrontier),
+        );
+    }
+}
+
+    use super::*;
+
     struct AcceptProofs;
 
     impl ProofVerifier for AcceptProofs {
