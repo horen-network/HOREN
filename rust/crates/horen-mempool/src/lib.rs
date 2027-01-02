@@ -344,6 +344,19 @@ mod tests {
     }
 
     #[test]
+    fn canonical_chain_spent_nullifiers_are_rejected_before_pool_mutation() {
+        let mut pool = Mempool::new(MempoolConfig { minimum_fee_per_byte: 0, ..Default::default() }).unwrap();
+        let peer = Hash32::new([8; 32]);
+        let mut ctx = context();
+        ctx.spent_nullifiers.insert(Hash32::new([3; 32]));
+        assert_eq!(
+            pool.admit(tx(3, 10), peer, ctx, &TestVerifier),
+            Err(AdmissionError::NullifierConflict)
+        );
+        assert!(pool.is_empty());
+    }
+
+    #[test]
     fn conflicting_nullifier_and_wrong_network_are_rejected_without_mutation() {
         let mut pool = Mempool::new(MempoolConfig { minimum_fee_per_byte: 0, ..Default::default() }).unwrap();
         let peer = Hash32::new([8; 32]);
