@@ -19,7 +19,10 @@ fi
 
 "$BIN" --config "$CONFIG1" >"$LOG1" 2>&1 &
 PID1=$!
-sleep 3
+for _ in $(seq 1 120); do
+  if grep -q "listening" "$LOG1"; then break; fi
+  sleep 1
+done
 "$BIN" --config "$CONFIG2" >"$LOG2" 2>&1 &
 PID2=$!
 
