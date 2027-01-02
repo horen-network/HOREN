@@ -278,7 +278,7 @@ fn serve_sync_request(
         }
         _ => return reject_frame(network, 2, "unsupported sync request"),
     };
-    response.encode(network).context("cannot encode HOREN sync response")
+    response.encode(network).map_err(|error| anyhow::anyhow!("cannot encode HOREN sync response: {error:?}"))
 }
 
 fn canonical_headers_after(
