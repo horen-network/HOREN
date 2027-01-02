@@ -367,11 +367,11 @@ fn create_local_testnet(config_path: &Path) -> Result<()> {
     if !outcome2.activated {
         bail!("locally mined height-two shielded block did not activate");
     }
-    let marker = format!("genesis={genesis_id}\nheight=2\ntip={}\n", outcome2.hash);
+    let marker = format!("genesis={genesis_hash_hex}\nheight=2\ntip={}\n", hex::encode(outcome2.hash.as_bytes()));
     write_new_file(&marker_path, marker.as_bytes())?;
 
     println!("Local HOREN testnet created with a real Orchard Genesis, two RandomX blocks, and a private transfer in height two.");
-    println!("Genesis: {genesis_id}");
+    println!("Genesis: {genesis_hash_hex}");
     println!("Node 1 config: {}", config1_path.display());
     println!("Node 2 config: {}", config2_path.display());
     println!("Ready marker: {}", marker_path.display());
