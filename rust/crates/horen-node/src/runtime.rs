@@ -1,16 +1,32 @@
 #![forbid(unsafe_code)]
 
 use crate::{config::NodeConfig, identity};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use futures::StreamExt;
-use horen_network::{Frame, HorenTopics, NetworkConfig, build_swarm};
-use libp2p::{gossipsub, identify, swarm::SwarmEvent, Multiaddr};
+use horen_consensus::BlockHeader;
+use horen_network::{
+    BlockMessage, Frame, GetBlockRequest, GetHeadersRequest, HeaderBatch, HorenTopics,
+    MessageKind, NetworkConfig, RejectMessage, MAX_HEADERS_PER_MESSAGE, MAX_LOCATOR_ITEMS,
+    build_swarm,
+};
+use horen_primitives::Hash32;
+use horen_storage::ChainStore;
+use libp2p::{
+    gossipsub, identify,
+    request_response::{self, Message as RequestResponseMessage},
+    swarm::SwarmEvent,
+    Multiaddr, PeerId,
+};
+use std::collections::HashSet;
 use tracing::{debug, info, warn};
 
 pub async fn run(config: NodeConfig) -> Result<()> {
     let network: NetworkConfig = config.validate()?;
     let identity = identity::load_or_create(&config.data_dir)?;
     let peer_id = identity.public().to_peer_id();
+    let chain_path = config.data_dir.join("chain.redb");
+    let chain_store = ChainStore::open(&chain_path)
+        .with_context(|| format!("cannot open chain database {}", chain_path.display()))?;
 
     let mut swarm = build_swarm(identity, network.network_id())
         .context("cannot construct authenticated libp2p swarm")?;
@@ -32,11 +48,16 @@ pub async fn run(config: NodeConfig) -> Result<()> {
     for raw in &config.bootstrap_peers {
         let address: Multiaddr = raw
             .parse()
-            .with_context(|| format!("invalid bootstrap address {raw}"))?;
+            .with_context(|| format!("invalid bootstrap address {address}", address = raw))?;
         match swarm.dial(address.clone()) {
             Ok(()) => info!(%address, "dialing bootstrap peer"),
             Err(error) => warn!(%address, %error, "bootstrap dial could not be started"),
         }
+    }
+
+    match chain_store.tip()? {
+        Some(tip) => info!(height = tip.height, hash = %hex::encode(tip.hash.as_bytes()), "local canonical chain loaded"),
+        None => info!("chain database is empty; configured genesis is not initialized yet"),
     }
 
     info!(%peer_id, "HOREN node runtime started");
@@ -47,6 +68,8 @@ pub async fn run(config: NodeConfig) -> Result<()> {
         "network identity loaded"
     );
 
+    let mut peers_requested = HashSet::<PeerId>::new();
+
     loop {
         tokio::select! {
             event = swarm.select_next_some() => {
@@ -56,9 +79,33 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
                         info!(%peer_id, ?endpoint, "peer connection established");
+                        if peers_requested.insert(peer_id) {
+                            match build_locator(&chain_store, network.genesis_hash()) {
+                                Ok(locator) => {
+                                    let request = GetHeadersRequest {
+                                        locator,
+                                        stop_hash: Hash32::new([0; 32]),
+                                    };
+                                    match request.encode()
+                                        .and_then(|payload| Frame::new(MessageKind::GetHeaders, payload).map_err(|_| horen_network::WireMessageError::InvalidLength))
+                                        .and_then(|frame| frame.encode(&network).map_err(|_| horen_network::WireMessageError::InvalidLength))
+                                    {
+                                        Ok(bytes) => {
+                                            swarm.behaviour_mut().sync.send_request(&peer_id, bytes);
+                                            debug!(%peer_id, "requested canonical headers from peer");
+                                        }
+                                        Err(error) => warn!(%peer_id, ?error, "could not encode initial headers request"),
+                                    }
+                                }
+                                Err(error) => warn!(%peer_id, %error, "could not build local chain locator"),
+                            }
+                        }
                     }
-                    SwarmEvent::ConnectionClosed { peer_id, cause, .. } => {
+                    SwarmEvent::ConnectionClosed { peer_id, cause, num_established, .. } => {
                         debug!(%peer_id, ?cause, "peer connection closed");
+                        if num_established == 0 {
+                            peers_requested.remove(&peer_id);
+                        }
                     }
                     SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
                         warn!(?peer_id, %error, "outgoing connection failed");
@@ -89,6 +136,62 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                             Err(error) => warn!(?error, "rejected malformed or wrong-network gossip frame"),
                         }
                     }
+                    SwarmEvent::Behaviour(HorenBehaviourEvent::Sync(
+                        request_response::Event::Message { peer, message, .. }
+                    )) => {
+                        match message {
+                            RequestResponseMessage::Request { request, channel } => {
+                                let response = match serve_sync_request(&chain_store, &network, &request) {
+                                    Ok(response) => response,
+                                    Err(error) => {
+                                        warn!(%peer, %error, "rejected invalid HOREN sync request");
+                                        reject_frame(&network, 3, "invalid request")?
+                                    }
+                                };
+                                if let Err(error) = swarm.behaviour_mut().sync.send_response(channel, response) {
+                                    warn!(%peer, ?error, "could not send HOREN sync response");
+                                }
+                            }
+                            RequestResponseMessage::Response { response } => {
+                                match Frame::decode(&network, &response) {
+                                    Ok(frame) if frame.kind() == MessageKind::Headers => {
+                                        match HeaderBatch::decode(frame.payload()) {
+                                            Ok(batch) => info!(
+                                                %peer,
+                                                header_count = batch.headers.len(),
+                                                "received bounded header batch; headers remain untrusted and are not committed before consensus validation"
+                                            ),
+                                            Err(error) => warn!(%peer, ?error, "rejected malformed header batch"),
+                                        }
+                                    }
+                                    Ok(frame) if frame.kind() == MessageKind::Block => {
+                                        match BlockMessage::decode(frame.payload()) {
+                                            Ok(_) => info!(%peer, "received structurally decoded block; consensus validation and chain insertion are not enabled"),
+                                            Err(error) => warn!(%peer, ?error, "rejected malformed block response"),
+                                        }
+                                    }
+                                    Ok(frame) if frame.kind() == MessageKind::Reject => {
+                                        match RejectMessage::decode(frame.payload()) {
+                                            Ok(reject) => warn!(%peer, code = reject.code, reason = %reject.reason, "peer rejected HOREN sync request"),
+                                            Err(error) => warn!(%peer, ?error, "received malformed reject response"),
+                                        }
+                                    }
+                                    Ok(frame) => warn!(%peer, kind = ?frame.kind(), "unexpected HOREN sync response kind"),
+                                    Err(error) => warn!(%peer, ?error, "rejected malformed or wrong-network sync response"),
+                                }
+                            }
+                        }
+                    }
+                    SwarmEvent::Behaviour(HorenBehaviourEvent::Sync(
+                        request_response::Event::OutboundFailure { peer, error, .. }
+                    )) => {
+                        warn!(%peer, ?error, "HOREN sync request failed");
+                    }
+                    SwarmEvent::Behaviour(HorenBehaviourEvent::Sync(
+                        request_response::Event::InboundFailure { peer, error, .. }
+                    )) => {
+                        warn!(%peer, ?error, "HOREN sync request handling failed");
+                    }
                     SwarmEvent::Behaviour(event) => {
                         debug!(?event, "libp2p behaviour event");
                     }
@@ -105,6 +208,131 @@ pub async fn run(config: NodeConfig) -> Result<()> {
 
     info!("node runtime stopped");
     Ok(())
+}
+
+fn build_locator(store: &ChainStore, genesis_hash: Hash32) -> Result<Vec<Hash32>> {
+    let Some(tip) = store.tip()? else {
+        return Ok(vec![genesis_hash]);
+    };
+
+    let mut locator = Vec::with_capacity(MAX_LOCATOR_ITEMS);
+    let mut height = tip.height;
+    let mut step = 1u64;
+
+    loop {
+        if let Some(hash) = store.canonical_hash(height)? {
+            if locator.last().copied() != Some(hash) {
+                locator.push(hash);
+            }
+        }
+        if height == 0 || locator.len() >= MAX_LOCATOR_ITEMS - 1 {
+            break;
+        }
+        let decrement = if locator.len() > 10 {
+            step = step.saturating_mul(2);
+            step
+        } else {
+            1
+        };
+        height = height.saturating_sub(decrement);
+    }
+
+    if locator.last().copied() != Some(genesis_hash) {
+        locator.push(genesis_hash);
+    }
+    Ok(locator)
+}
+
+fn serve_sync_request(
+    store: &ChainStore,
+    network: &NetworkConfig,
+    bytes: &[u8],
+) -> Result<Vec<u8>> {
+    let frame = Frame::decode(network, bytes).context("invalid HOREN frame")?;
+    let response = match frame.kind() {
+        MessageKind::GetHeaders => {
+            let request = GetHeadersRequest::decode(frame.payload())
+                .context("invalid get-headers request")?;
+            let headers = canonical_headers_after(store, &request)?;
+            Frame::new(
+                MessageKind::Headers,
+                HeaderBatch { headers }.encode().context("cannot encode header batch")?,
+            )
+            .context("cannot construct headers frame")?
+        }
+        MessageKind::GetBlock => {
+            let request = GetBlockRequest::decode(frame.payload())
+                .context("invalid get-block request")?;
+            let Some(record) = store.get_block(request.block_hash)? else {
+                return reject_frame(network, 1, "block not found");
+            };
+            if store.canonical_hash(record.height)? != Some(request.block_hash) {
+                return reject_frame(network, 1, "block is not canonical");
+            }
+            let mut payload = record.header;
+            payload.extend_from_slice(&record.body);
+            BlockMessage::decode(&payload).context("stored canonical block is malformed")?;
+            Frame::new(MessageKind::Block, payload)
+                .context("cannot construct block frame")?
+        }
+        _ => return reject_frame(network, 2, "unsupported sync request"),
+    };
+    response.encode(network).context("cannot encode HOREN sync response")
+}
+
+fn canonical_headers_after(
+    store: &ChainStore,
+    request: &GetHeadersRequest,
+) -> Result<Vec<BlockHeader>> {
+    let mut start_height = None;
+    for hash in &request.locator {
+        if let Some(record) = store.get_block(*hash)? {
+            if store.canonical_hash(record.height)? == Some(*hash) {
+                start_height = Some(record.height);
+                break;
+            }
+        }
+    }
+
+    let mut headers = Vec::new();
+    let Some(mut height) = start_height.and_then(|height| height.checked_add(1)) else {
+        return Ok(headers);
+    };
+
+    while headers.len() < MAX_HEADERS_PER_MESSAGE {
+        let Some(hash) = store.canonical_hash(height)? else {
+            break;
+        };
+        let Some(record) = store.get_block(hash)? else {
+            bail!("canonical height index references a missing block");
+        };
+        let header = BlockHeader::decode(&record.header)
+            .map_err(|error| anyhow::anyhow!("stored canonical header is malformed: {error:?}"))?;
+        headers.push(header);
+
+        if request.stop_hash != Hash32::new([0; 32]) && hash == request.stop_hash {
+            break;
+        }
+        let Some(next_height) = height.checked_add(1) else {
+            break;
+        };
+        height = next_height;
+    }
+
+    Ok(headers)
+}
+
+fn reject_frame(network: &NetworkConfig, code: u16, reason: &str) -> Result<Vec<u8>> {
+    let payload = RejectMessage {
+        code,
+        reason: reason.to_owned(),
+    }
+    .encode()
+    .context("cannot encode sync rejection")?;
+    Frame::new(MessageKind::Reject, payload)
+        .context("cannot construct sync rejection frame")?
+        .encode(network)
+        .context("cannot encode sync rejection frame")
 }
 
 use horen_network::HorenBehaviourEvent;
