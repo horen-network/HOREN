@@ -19,6 +19,7 @@ fi
 
 "$BIN" --config "$CONFIG1" >"$LOG1" 2>&1 &
 PID1=$!
+sleep 3
 "$BIN" --config "$CONFIG2" >"$LOG2" 2>&1 &
 PID2=$!
 
