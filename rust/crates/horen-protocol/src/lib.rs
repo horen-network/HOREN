@@ -849,7 +849,7 @@ mod tests {
         let mut state = ChainState::default();
         let empty_anchor = state.orchard_anchor();
         assert_eq!(state.orchard_tree_size(), 0);
-        state.apply_coinbase_outputs(&[Hash32::new([0x61; 32])]).unwrap();
+        state.apply_coinbase_outputs(&[Hash32::new([0x21; 32])]).unwrap();
         assert_ne!(state.orchard_anchor(), empty_anchor);
         assert_eq!(state.orchard_tree_size(), 1);
 
@@ -862,7 +862,7 @@ mod tests {
     #[test]
     fn malformed_persisted_orchard_frontier_is_rejected() {
         let mut state = ChainState::default();
-        state.apply_coinbase_outputs(&[Hash32::new([0x62; 32])]).unwrap();
+        state.apply_coinbase_outputs(&[Hash32::new([0x22; 32])]).unwrap();
         let mut entries = state.storage_entries();
         let frontier = entries.iter_mut().find(|(key, _)| key == &vec![0x05]).unwrap();
         frontier.1.push(0);
