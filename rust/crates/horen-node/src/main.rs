@@ -397,7 +397,10 @@ async fn main() -> Result<()> {
         .try_init();
 
     let args = Args::parse();
-    if args.init_config && args.create_local_testnet {\n        bail!("--init-config and --create-local-testnet are mutually exclusive");\n    }\n    if args.create_local_testnet {\n        create_local_testnet(&args.config)?;\n        return Ok(());\n    }\n    if args.init_config {
+    if args.init_config && args.create_local_testnet {
+        bail!("--init-config and --create-local-testnet are mutually exclusive");
+    }
+    if args.create_local_testnet {\n        create_local_testnet(&args.config)?;\n        return Ok(());\n    }\n    if args.init_config {
         config::write_template(&args.config)?;
         println!(
             "Wrote {}. Fill in the network identity, proof-verified Genesis descriptor, header and body before starting horend.",
