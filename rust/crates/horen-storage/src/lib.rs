@@ -230,8 +230,8 @@ impl ChainStore {
             }
             match block.parent {
                 None => {
-                    if block.height != 0 || block.cumulative_work == [0; 32] {
-                        return Err(StorageError("genesis must be height zero with nonzero work".into()));
+                    if block.height != 0 {
+                        return Err(StorageError("genesis must be height zero".into()));
                     }
                     let meta = txn.open_table(META).map_err(fail)?;
                     if meta.get(META_GENESIS).map_err(fail)?.is_some() {
@@ -276,9 +276,9 @@ impl ChainStore {
         block: &BlockRecord,
         changes: &[StateChange],
     ) -> Result<(), StorageError> {
-        if block.parent.is_some() || block.height != 0 || block.cumulative_work == [0; 32] {
+        if block.parent.is_some() || block.height != 0 {
             return Err(StorageError(
-                "genesis must be parentless, height zero, and have nonzero cumulative work".into(),
+                "genesis must be parentless and height zero".into(),
             ));
         }
 
