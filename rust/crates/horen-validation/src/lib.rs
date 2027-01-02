@@ -1083,6 +1083,16 @@ mod tests {
         assert_ne!(a.transaction_root(), reversed.transaction_root());
     }
 
+    #[test]
+    fn transaction_merkle_root_commits_leaf_count_to_prevent_duplicate_last_ambiguity() {
+        let three = BlockBody::new(vec![tx(1, 2), tx(3, 4), tx(5, 6)]).unwrap();
+        let four = BlockBody::new(vec![tx(1, 2), tx(3, 4), tx(5, 6), tx(5, 6)]).unwrap();
+
+        // The unwrapped duplicate-last tree would be identical; v2 commits
+        // the canonical leaf count and therefore distinguishes these bodies.
+        assert_ne!(three.transaction_root(), four.transaction_root());
+    }
+
     fn genesis_descriptor(founder_allocation: u128) -> GenesisDescriptor {
         GenesisDescriptor::new(
             NetworkId::new([4; 16]),
