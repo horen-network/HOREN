@@ -7,7 +7,8 @@
 //! reviewed authorization verifier and apply this logic atomically with the
 //! transaction state transition.
 
-use horen_primitives::{Amount, BlockHeight};
+use horen_primitives::{Amount, BlockHeight, Hash32};
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
 pub const MAX_AUTHORIZATION_PROOF_BYTES: usize = 4_096;
 
@@ -22,6 +23,10 @@ pub struct OwnerPolicy {
     pub period_blocks: u64,
     /// A step-up proof is required when amount is strictly greater than this.
     pub step_up_threshold: Amount,
+    pub owner_verifying_key: [u8; 32],
+    pub step_up_verifying_key: [u8; 32],
+    pub recovery_verifying_key: [u8; 32],
+    pub recovery_delay_blocks: u64,
 }
 
 impl OwnerPolicy {
@@ -29,7 +34,39 @@ impl OwnerPolicy {
         if self.period_blocks == 0 {
             return Err(SpendError::InvalidPeriod);
         }
+        if self.recovery_delay_blocks == 0 {
+            return Err(SpendError::InvalidRecoveryDelay);
+        }
+        if self.owner_verifying_key == [0; 32]
+            || self.step_up_verifying_key == [0; 32]
+            || self.recovery_verifying_key == [0; 32]
+        {
+            return Err(SpendError::InvalidAuthorityKey);
+        }
         Ok(())
+    }
+
+    /// Canonical fixed-width policy encoding (168 bytes).
+    pub fn encode(&self) -> [u8; 168] {
+        let mut out = [0u8; 168];
+        let mut cursor = 0usize;
+        out[cursor..cursor + 8].copy_from_slice(&self.version.to_le_bytes()); cursor += 8;
+        out[cursor..cursor + 16].copy_from_slice(&self.per_transaction_limit.units().to_le_bytes()); cursor += 16;
+        out[cursor..cursor + 16].copy_from_slice(&self.period_limit.units().to_le_bytes()); cursor += 16;
+        out[cursor..cursor + 8].copy_from_slice(&self.period_blocks.to_le_bytes()); cursor += 8;
+        out[cursor..cursor + 16].copy_from_slice(&self.step_up_threshold.units().to_le_bytes()); cursor += 16;
+        out[cursor..cursor + 32].copy_from_slice(&self.owner_verifying_key); cursor += 32;
+        out[cursor..cursor + 32].copy_from_slice(&self.step_up_verifying_key); cursor += 32;
+        out[cursor..cursor + 32].copy_from_slice(&self.recovery_verifying_key); cursor += 32;
+        out[cursor..cursor + 8].copy_from_slice(&self.recovery_delay_blocks.to_le_bytes());
+        out
+    }
+
+    pub fn commitment(&self) -> Hash32 {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"HOREN_OWNER_POLICY_V1");
+        hasher.update(&self.encode());
+        Hash32::new(*hasher.finalize().as_bytes())
     }
 }
 
@@ -39,6 +76,110 @@ pub struct SpendRequest {
     pub policy_version: u64,
     pub amount: Amount,
     pub height: BlockHeight,
+    pub transaction_sighash: Hash32,
+}
+
+/// Real Ed25519 authorization verifier. Signatures bind the policy
+/// commitment, version, amount, height and consensus transaction sighash.
+pub struct Ed25519AuthorizationVerifier;
+
+pub fn owner_authorization_message(policy: &OwnerPolicy, request: &SpendRequest) -> Vec<u8> {
+    let mut message = Vec::with_capacity(128);
+    message.extend_from_slice(b"HOREN_OWNER_SPEND_V1");
+    message.extend_from_slice(policy.commitment().as_bytes());
+    message.extend_from_slice(&request.policy_version.to_le_bytes());
+    message.extend_from_slice(&request.amount.units().to_le_bytes());
+    message.extend_from_slice(&request.height.get().to_le_bytes());
+    message.extend_from_slice(request.transaction_sighash.as_bytes());
+    message
+}
+
+pub fn step_up_authorization_message(policy: &OwnerPolicy, request: &SpendRequest) -> Vec<u8> {
+    let mut message = Vec::with_capacity(160);
+    message.extend_from_slice(b"HOREN_STEP_UP_V1");
+    message.extend_from_slice(&owner_authorization_message(policy, request));
+    message.extend_from_slice(&policy.step_up_verifying_key);
+    message
+}
+
+impl AuthorizationVerifier for Ed25519AuthorizationVerifier {
+    fn verify_owner(&self, policy: &OwnerPolicy, request: &SpendRequest, proof: &[u8]) -> bool {
+        if proof.len() != 64 { return false; }
+        let Ok(key) = VerifyingKey::from_bytes(&policy.owner_verifying_key) else { return false; };
+        let Ok(signature) = Signature::from_slice(proof) else { return false; };
+        key.verify_strict(&owner_authorization_message(policy, request), &signature).is_ok()
+    }
+
+    fn verify_step_up(&self, policy: &OwnerPolicy, request: &SpendRequest, proof: &[u8]) -> bool {
+        if proof.len() != 64 { return false; }
+        let Ok(key) = VerifyingKey::from_bytes(&policy.step_up_verifying_key) else { return false; };
+        let Ok(signature) = Signature::from_slice(proof) else { return false; };
+        key.verify_strict(&step_up_authorization_message(policy, request), &signature).is_ok()
+    }
+}
+
+/// Recovery is authorized by a separate offline key controlled by the owner.
+/// It rotates owner, step-up and recovery authorities after a deterministic delay.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecoveryRequest {
+    pub policy_version: u64,
+    pub new_owner_verifying_key: [u8; 32],
+    pub new_step_up_verifying_key: [u8; 32],
+    pub new_recovery_verifying_key: [u8; 32],
+    pub activation_height: BlockHeight,
+}
+
+pub fn recovery_authorization_message(policy: &OwnerPolicy, request: &RecoveryRequest) -> Vec<u8> {
+    let mut message = Vec::with_capacity(192);
+    message.extend_from_slice(b"HOREN_OWNER_RECOVERY_V1");
+    message.extend_from_slice(policy.commitment().as_bytes());
+    message.extend_from_slice(&request.policy_version.to_le_bytes());
+    message.extend_from_slice(&request.new_owner_verifying_key);
+    message.extend_from_slice(&request.new_step_up_verifying_key);
+    message.extend_from_slice(&request.new_recovery_verifying_key);
+    message.extend_from_slice(&request.activation_height.get().to_le_bytes());
+    message
+}
+
+pub fn apply_recovery(
+    policy: &OwnerPolicy,
+    current_height: BlockHeight,
+    request: RecoveryRequest,
+    proof: &[u8],
+) -> Result<OwnerPolicy, SpendError> {
+    policy.validate()?;
+    if request.policy_version != policy.version {
+        return Err(SpendError::StalePolicyVersion);
+    }
+    let earliest = current_height.get().checked_add(policy.recovery_delay_blocks)
+        .ok_or(SpendError::AmountOverflow)?;
+    if request.activation_height.get() < earliest {
+        return Err(SpendError::RecoveryDelayNotSatisfied);
+    }
+    if request.new_owner_verifying_key == [0; 32]
+        || request.new_step_up_verifying_key == [0; 32]
+        || request.new_recovery_verifying_key == [0; 32]
+    {
+        return Err(SpendError::InvalidAuthorityKey);
+    }
+    if proof.len() != 64 {
+        return Err(SpendError::InvalidRecoveryAuthorization);
+    }
+    let key = VerifyingKey::from_bytes(&policy.recovery_verifying_key)
+        .map_err(|_| SpendError::InvalidAuthorityKey)?;
+    let signature = Signature::from_slice(proof)
+        .map_err(|_| SpendError::InvalidRecoveryAuthorization)?;
+    key.verify_strict(&recovery_authorization_message(policy, &request), &signature)
+        .map_err(|_| SpendError::InvalidRecoveryAuthorization)?;
+    if current_height < request.activation_height {
+        return Err(SpendError::RecoveryPending);
+    }
+    let mut updated = *policy;
+    updated.version = updated.version.checked_add(1).ok_or(SpendError::AmountOverflow)?;
+    updated.owner_verifying_key = request.new_owner_verifying_key;
+    updated.step_up_verifying_key = request.new_step_up_verifying_key;
+    updated.recovery_verifying_key = request.new_recovery_verifying_key;
+    Ok(updated)
 }
 
 /// Opaque authorization material. The protocol crate does not parse it.
@@ -181,6 +322,11 @@ pub enum SpendError {
     MissingStepUpAuthorization,
     InvalidStepUpAuthorization,
     UnexpectedStepUpAuthorization,
+    InvalidAuthorityKey,
+    InvalidRecoveryDelay,
+    RecoveryDelayNotSatisfied,
+    InvalidRecoveryAuthorization,
+    RecoveryPending,
 }
 
 #[cfg(test)]
@@ -218,6 +364,10 @@ mod tests {
             period_limit: Amount::from_units(100),
             period_blocks: 10,
             step_up_threshold: Amount::from_units(50),
+            owner_verifying_key: [1; 32],
+            step_up_verifying_key: [2; 32],
+            recovery_verifying_key: [3; 32],
+            recovery_delay_blocks: 100,
         }
     }
 
@@ -226,6 +376,7 @@ mod tests {
             policy_version: 3,
             amount: Amount::from_units(amount),
             height: BlockHeight::new(height),
+            transaction_sighash: Hash32::new([8; 32]),
         }
     }
 
@@ -234,6 +385,58 @@ mod tests {
             owner_proof: owner,
             step_up_proof: step_up,
         }
+    }
+
+    #[test]
+    fn ed25519_owner_and_step_up_signatures_bind_transaction_and_policy() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let owner = SigningKey::from_bytes(&[11; 32]);
+        let step_up = SigningKey::from_bytes(&[12; 32]);
+        let mut configured = policy();
+        configured.owner_verifying_key = owner.verifying_key().to_bytes();
+        configured.step_up_verifying_key = step_up.verifying_key().to_bytes();
+        let request = request(60, 12);
+        let owner_signature = owner.sign(&owner_authorization_message(&configured, &request));
+        let step_signature = step_up.sign(&step_up_authorization_message(&configured, &request));
+        let mut state = OwnerSpendState::default();
+        assert_eq!(
+            apply_spend(
+                &mut state, &configured, request,
+                auth(&owner_signature.to_bytes(), &step_signature.to_bytes()),
+                &Ed25519AuthorizationVerifier,
+            ),
+            Ok(())
+        );
+        let mut changed_request = request;
+        changed_request.transaction_sighash = Hash32::new([9; 32]);
+        assert!(!Ed25519AuthorizationVerifier.verify_owner(
+            &configured, &changed_request, &owner_signature.to_bytes()
+        ));
+    }
+
+    #[test]
+    fn offline_recovery_requires_recovery_key_and_delay_then_rotates_authorities() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let recovery = SigningKey::from_bytes(&[13; 32]);
+        let mut configured = policy();
+        configured.recovery_verifying_key = recovery.verifying_key().to_bytes();
+        let request = RecoveryRequest {
+            policy_version: configured.version,
+            new_owner_verifying_key: [21; 32],
+            new_step_up_verifying_key: [22; 32],
+            new_recovery_verifying_key: [23; 32],
+            activation_height: BlockHeight::new(120),
+        };
+        let signature = recovery.sign(&recovery_authorization_message(&configured, &request));
+        assert_eq!(
+            apply_recovery(&configured, BlockHeight::new(19), request, &signature.to_bytes()),
+            Err(SpendError::RecoveryDelayNotSatisfied)
+        );
+        assert_eq!(
+            apply_recovery(&configured, BlockHeight::new(120), request, &signature.to_bytes())
+                .map(|updated| (updated.version, updated.owner_verifying_key, updated.recovery_verifying_key)),
+            Ok((4, [21; 32], [23; 32]))
+        );
     }
 
     #[test]

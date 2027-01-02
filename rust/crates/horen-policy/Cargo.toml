@@ -8,6 +8,8 @@ rust-version.workspace = true
 
 [dependencies]
 horen-primitives = { path = "../horen-primitives" }
+ed25519-dalek = "=2.2.0"
+blake3 = "=1.8.9"
 
 [lints]
 workspace = true

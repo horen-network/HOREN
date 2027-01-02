@@ -1,21 +1,19 @@
 # horen-policy
 
-Deterministic prototype evaluator for owner-defined spending controls.
+Experimental deterministic spending policy with a concrete Ed25519 verifier.
 
-Implemented:
-- per-transaction spending cap;
-- genesis-aligned fixed-height periodic cap;
-- step-up authorization requirement above an owner-defined threshold;
-- policy-version and monotonic-height checks;
-- proof-size bounds and no-partial-mutation behaviour;
-- narrow cryptographic authorization trait.
+Implemented primitives:
+- Fixed-height spending periods and per-transaction/period limits.
+- Independent owner and step-up Ed25519 authorities.
+- Signatures bind policy commitment, version, amount, height and transaction sighash.
+- Owner-controlled offline recovery key rotates authorities after a deterministic delay.
+- Canonical fixed-width policy encoding and domain-separated commitment.
+- Rejected authorization leaves allowance state unchanged.
 
-Not implemented:
-- production signature or proof verification;
-- guardian threshold signatures or distributed key generation;
-- recovery initiation/challenge/finalization;
-- policy-update authorization and migration;
-- integration into HOREN transaction consensus state;
-- a trailing rolling-window cap or reorg-persistent storage.
+Important: this crate is not yet integrated into HOREN's consensus transaction
+format, block state, state root, storage undo/reorg path or shielded bundle
+authorization. It is not an active protocol spending restriction. Consensus
+integration and independent review are required before any protection claim.
 
-The fixed-height epoch cap can permit boundary bursts. It is an experimental bounded-state choice, not a final security guarantee. Test mocks must never be linked into a node.
+The production verifier uses ed25519-dalek (BSD-3-Clause). Accept/reject mocks
+remain under cfg(test) and are not linked into the node.
