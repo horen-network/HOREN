@@ -1507,6 +1507,87 @@ mod tests {
     }
 
     #[test]
+    fn v2_branch_local_state_and_greater_work_reorganization_are_atomic() {
+        let directory = tempfile::tempdir().unwrap();
+        let database_path = directory.path().join("chain.redb");
+        let store = ChainStore::open(&database_path).unwrap();
+        let descriptor = GenesisDescriptorV2::new(
+            NetworkId::new([4; 16]), 1_800_000_000, PowTarget::new([0xff; 32]),
+            [7; 32], Hash32::new([8; 32]),
+        );
+        let founder_coinbase = CoinbaseTransaction::new(
+            descriptor.network_id(), BlockHeight::new(0),
+            vec![descriptor.founder_recipient_commitment()], vec![1, 2, 3, 4],
+        ).unwrap();
+        let genesis = build_genesis_v2(
+            &descriptor, founder_coinbase,
+            &AcceptCoinbase { expected: horen_consensus::FOUNDER_ALLOCATION },
+        ).unwrap();
+        let (record, changes) = genesis.into_storage_parts().unwrap();
+        store.initialize_genesis(&record, &changes).unwrap();
+
+        let make_block = |height: u64, parent: Hash32, parent_state: &ChainState, output: Hash32| {
+            let mut next_state = parent_state.clone();
+            next_state.apply_issuance(
+                horen_consensus::INITIAL_MINER_SUBSIDY,
+                horen_consensus::MAXIMUM_SUPPLY,
+            ).unwrap();
+            next_state.apply_coinbase_outputs(&[output]).unwrap();
+            let coinbase = CoinbaseTransaction::new(
+                descriptor.network_id(), BlockHeight::new(height), vec![output], vec![height as u8 + 1],
+            ).unwrap();
+            let body = BlockBody::new_with_coinbase(coinbase, Vec::new()).unwrap();
+            let header = BlockHeader::new(
+                descriptor.network_id(), BlockHeight::new(height), parent,
+                descriptor.timestamp() + 120 * height,
+                body.transaction_root().unwrap(), next_state.state_commitment(),
+                descriptor.initial_target(), 0,
+            );
+            (header, body)
+        };
+
+        let output_a = Hash32::new([12; 32]);
+        let (header_a, body_a) = make_block(1, genesis.id, &genesis.state, output_a);
+        let branch_a = validate_and_store_block_with_derived_context_v2(
+            &store, &header_a, &body_a, descriptor.timestamp() + 120,
+            &descriptor, &FixedPow, &AlwaysAccept,
+            &AcceptCoinbase { expected: horen_consensus::INITIAL_MINER_SUBSIDY },
+        ).unwrap();
+        assert!(branch_a.activated);
+
+        let output_b = Hash32::new([13; 32]);
+        let (header_b, body_b) = make_block(1, genesis.id, &genesis.state, output_b);
+        let branch_b = validate_and_store_block_with_derived_context_v2(
+            &store, &header_b, &body_b, descriptor.timestamp() + 120,
+            &descriptor, &FixedPow, &AlwaysAccept,
+            &AcceptCoinbase { expected: horen_consensus::INITIAL_MINER_SUBSIDY },
+        ).unwrap();
+        assert!(!branch_b.activated, "equal-work branch must not reorganize");
+
+        let branch_b_state = ChainState::from_storage_entries(
+            store.state_entries_at(branch_b.hash).unwrap()
+        ).unwrap();
+        let output_c = Hash32::new([14; 32]);
+        let (header_b2, body_b2) = make_block(2, branch_b.hash, &branch_b_state, output_c);
+        let branch_b2 = validate_and_store_block_with_derived_context_v2(
+            &store, &header_b2, &body_b2, descriptor.timestamp() + 240,
+            &descriptor, &FixedPow, &AlwaysAccept,
+            &AcceptCoinbase { expected: horen_consensus::INITIAL_MINER_SUBSIDY },
+        ).unwrap();
+        assert!(branch_b2.activated);
+        assert_eq!(store.tip().unwrap().unwrap().hash, branch_b2.hash);
+        assert_eq!(store.canonical_hash(1).unwrap(), Some(branch_b.hash));
+        assert_eq!(store.canonical_hash(2).unwrap(), Some(branch_b2.hash));
+
+        let canonical_state = ChainState::from_storage_entries(
+            store.state_entries_at(branch_b2.hash).unwrap()
+        ).unwrap();
+        assert!(!canonical_state.contains_output_commitment(&output_a));
+        assert!(canonical_state.contains_output_commitment(&output_b));
+        assert!(canonical_state.contains_output_commitment(&output_c));
+    }
+
+    #[test]
     fn v2_context_derivation_uses_the_stored_unmined_genesis_anchor() {
         let directory = tempfile::tempdir().unwrap();
         let store = ChainStore::open(directory.path().join("chain.redb")).unwrap();
