@@ -43,3 +43,17 @@ horen-node1.log
 horen-node2.log
 *.local-testnet-ready
 founder-testnet-key.hex
+
+# Local wallet material and node RPC credentials. Never commit secrets/backups.
+wallet-data/
+.wallet/
+*.wallet
+*.wlt
+*.wallet-backup
+*.wallet-checkpoint
+*.mnemonic
+*.seed
+*.keystore
+rpc-token
+rpc-token.*
+*.rpc-token
