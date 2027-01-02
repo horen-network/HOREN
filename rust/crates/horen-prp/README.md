@@ -7,8 +7,11 @@ Implemented primitives:
 - Strict drand beacon verification against an out-of-band pinned chain hash.
 - Exact-round verification; a missing/withheld round cannot be replaced by a
   later round without changing the committed randomness.
-- BBS+ per-verifier pseudonym proof verification for epoch-specific anonymous
-  participant credentials and hidden holder nym secrets.
+- BBS+ blind credential issuance and holder finalization using per-verifier
+  pseudonyms; presentations reveal an eligibility marker, epoch and opaque
+  payout commitment while hiding the holder nym secret.
+- Deterministic per-issuer/per-epoch signer nym entropy keeps a holder's
+  pseudonym stable within the epoch and changes it across epochs.
 - Payout receiver commitments are disclosed as commitments, not addresses.
 - Deterministic BLAKE3 winner ranking, exact integer pool splitting and a
   domain-separated payout Merkle root.
@@ -18,8 +21,10 @@ Implemented primitives:
 
 Not complete / not consensus-active:
 - Credential issuer governance and issuance uniqueness are not decentralized.
-  BBS+ pseudonyms prevent repeat claims only when issuance preserves one
-  holder secret per person and per-epoch signer entropy policy is fixed.
+  A holder can generate multiple independent nym secrets; the issuer must
+  enforce one credential per person through an independently governed
+  identity/uniqueness process. The prototype issuer uses one BBS key, not a
+  threshold committee.
 - No threshold/decentralized issuer key generation or revocation protocol.
 - No proof that the supplied pool balance is actually reserved on-chain.
 - No Orchard transaction that converts payout commitments into shielded
