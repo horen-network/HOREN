@@ -460,6 +460,7 @@ pub fn build_swarm(
             let peer_id = key.public().to_peer_id();
             let gossip_config = gossipsub::ConfigBuilder::default()
                 .validation_mode(gossipsub::ValidationMode::Strict)
+                .validate_messages()
                 .max_transmit_size(MAX_FRAME_PAYLOAD_BYTES + FRAME_HEADER_LEN)
                 .build()
                 .map_err(|error| std::io::Error::other(error.to_string()))?;

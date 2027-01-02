@@ -14,10 +14,11 @@ use horen_validation::{
 use horen_protocol::ChainState;
 use horen_network::{
     BlockMessage, Frame, GetBlockRequest, GetHeadersRequest, HeaderBatch, HorenTopics,
-    HorenBehaviour, MessageKind, NetworkConfig, RejectMessage, MAX_HEADERS_PER_MESSAGE,
-    MAX_LOCATOR_ITEMS, build_swarm,
+    HorenBehaviour, MessageKind, NetworkConfig, RejectMessage, TransactionMessage,
+    MAX_HEADERS_PER_MESSAGE, MAX_LOCATOR_ITEMS, build_swarm,
 };
 use horen_primitives::Hash32;
+use horen_mempool::{AdmissionContext, Mempool, MempoolConfig};
 use horen_storage::ChainStore;
 use libp2p::{
     gossipsub, identify,
@@ -27,7 +28,7 @@ use libp2p::{
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tracing::{debug, info, warn};
 
@@ -62,15 +63,25 @@ pub async fn run(config: NodeConfig) -> Result<()> {
         info!(%address, "listener requested");
     }
 
+    let mut bootstrap_retry = HashMap::<String, (u32, Instant)>::new();
+    let mut connected_bootstrap = HashSet::<String>::new();
+    let mut peer_addresses = HashMap::<PeerId, String>::new();
     for raw in &config.bootstrap_peers {
         let address: Multiaddr = raw
             .parse()
             .with_context(|| format!("invalid bootstrap address {address}", address = raw))?;
+        let key = address.to_string();
+        bootstrap_retry.insert(key, (1, Instant::now()));
         match swarm.dial(address.clone()) {
             Ok(()) => info!(%address, "dialing bootstrap peer"),
             Err(error) => warn!(%address, %error, "bootstrap dial could not be started"),
         }
     }
+    let mut reconnect = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    reconnect.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     match chain_store.tip()? {
         Some(tip) => {
@@ -135,6 +146,8 @@ pub async fn run(config: NodeConfig) -> Result<()> {
     let mut more_headers = HashSet::<PeerId>::new();
     let mut last_sync_hash = HashMap::<PeerId, Hash32>::new();
     let mut randomx_engines = HashMap::<[u8; 32], RandomXEngine>::new();
+    let mut mempool = Mempool::new(MempoolConfig::default())
+        .map_err(|error| anyhow::anyhow!("invalid local mempool configuration: {error:?}"))?;
 
     loop {
         tokio::select! {
@@ -144,6 +157,9 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                         info!(%address, "listening");
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
+                        let remote_address = endpoint.get_remote_address().to_string();
+                        connected_bootstrap.insert(remote_address.clone());
+                        peer_addresses.insert(peer_id.clone(), remote_address);
                         info!(%peer_id, ?endpoint, "peer connection established");
                         if peers_requested.insert(peer_id.clone()) {
                             if let Err(error) = send_headers_request(
@@ -156,6 +172,9 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                     SwarmEvent::ConnectionClosed { peer_id, cause, num_established, .. } => {
                         debug!(%peer_id, ?cause, "peer connection closed");
                         if num_established == 0 {
+                            if let Some(address) = peer_addresses.remove(&peer_id) {
+                                connected_bootstrap.remove(&address);
+                            }
                             peers_requested.remove(&peer_id);
                             pending_headers.remove(&peer_id);
                             inflight_blocks.remove(&peer_id);
@@ -182,14 +201,58 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                         debug!(%peer_id, address_count, "identify addresses added to Kademlia");
                     }
                     SwarmEvent::Behaviour(HorenBehaviourEvent::Gossip(
-                        gossipsub::Event::Message { message, .. }
+                        gossipsub::Event::Message { propagation_source, message_id, message }
                     )) => {
-                        match Frame::decode(&network, &message.data) {
-                            Ok(frame) => debug!(
-                                kind = ?frame.kind(),
-                                "received bounded HOREN gossip frame; consensus processing is not enabled in this runtime stage"
-                            ),
-                            Err(error) => warn!(?error, "rejected malformed or wrong-network gossip frame"),
+                        let acceptance = if message.topic == topics.transactions.hash() {
+                            match Frame::decode(&network, &message.data) {
+                                Ok(frame) if frame.kind() == MessageKind::Transaction => {
+                                    match TransactionMessage::decode(frame.payload()) {
+                                        Ok(incoming) => {
+                                            let tip = chain_store.tip()?.context("canonical tip disappeared during transaction admission")?;
+                                            let next_height = tip.height.checked_add(1)
+                                                .context("canonical height overflow during transaction admission")?;
+                                            let tip_state = ChainState::from_storage_entries(
+                                                chain_store.state_entries_at(tip.hash)?,
+                                            ).map_err(|error| anyhow::anyhow!("canonical state decode failed during mempool admission: {error:?}"))?;
+                                            let context = AdmissionContext::from_chain_state(
+                                                network.network_id(), next_height, &tip_state,
+                                            );
+                                            let peer_tag = Hash32::new(*blake3::hash(&propagation_source.to_bytes()).as_bytes());
+                                            match mempool.admit(incoming.transaction, peer_tag, context, &shielded_verifier) {
+                                                Ok(txid) => {
+                                                    debug!(%propagation_source, txid = %hex::encode(txid.as_bytes()), "accepted verified transaction into bounded mempool");
+                                                    gossipsub::MessageAcceptance::Accept
+                                                }
+                                                Err(error) => {
+                                                    warn!(%propagation_source, ?error, "rejected transaction during mempool admission");
+                                                    gossipsub::MessageAcceptance::Reject
+                                                }
+                                            }
+                                        }
+                                        Err(error) => {
+                                            warn!(%propagation_source, ?error, "rejected malformed transaction gossip payload");
+                                            gossipsub::MessageAcceptance::Reject
+                                        }
+                                    }
+                                }
+                                Ok(frame) => {
+                                    warn!(%propagation_source, kind = ?frame.kind(), "rejected non-transaction payload on transaction topic");
+                                    gossipsub::MessageAcceptance::Reject
+                                }
+                                Err(error) => {
+                                    warn!(%propagation_source, ?error, "rejected malformed or wrong-network transaction gossip frame");
+                                    gossipsub::MessageAcceptance::Reject
+                                }
+                            }
+                        } else {
+                            warn!(%propagation_source, "rejected gossip on unsupported topic pending block-gossip validation");
+                            gossipsub::MessageAcceptance::Reject
+                        };
+                        let reported = swarm.behaviour_mut().gossip.report_message_validation_result(
+                            &message_id, &propagation_source, acceptance,
+                        );
+                        if !reported {
+                            debug!(%propagation_source, "gossip validation result arrived after message cache expiry");
                         }
                     }
                     SwarmEvent::Behaviour(HorenBehaviourEvent::Sync(
@@ -345,6 +408,28 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                         debug!(?event, "libp2p behaviour event");
                     }
                     _ => {}
+                }
+            }
+            _ = reconnect.tick() => {
+                let now = Instant::now();
+                for raw in &config.bootstrap_peers {
+                    let address: Multiaddr = raw.parse()
+                        .with_context(|| format!("invalid bootstrap address {raw}"))?;
+                    let key = address.to_string();
+                    if connected_bootstrap.contains(&key) {
+                        continue;
+                    }
+                    let (attempt, last_attempt) = bootstrap_retry.get(&key).copied()
+                        .unwrap_or((0, now - Duration::from_secs(300)));
+                    let backoff_seconds = (5u64.saturating_mul(1u64 << attempt.min(6))).min(300);
+                    if now.duration_since(last_attempt) < Duration::from_secs(backoff_seconds) {
+                        continue;
+                    }
+                    match swarm.dial(address.clone()) {
+                        Ok(()) => debug!(%address, attempt, backoff_seconds, "retrying bootstrap peer connection"),
+                        Err(error) => warn!(%address, %error, attempt, "bootstrap reconnect attempt failed"),
+                    }
+                    bootstrap_retry.insert(key, (attempt.saturating_add(1), now));
                 }
             }
             signal = tokio::signal::ctrl_c() => {
