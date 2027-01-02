@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use horen_primitives::{Hash32, NetworkId};
-use horen_protocol::{ProofVerifier, ShieldedTransaction};
+use horen_protocol::{ChainState, ProofVerifier, ShieldedTransaction};
 
 pub const DEFAULT_MAX_TRANSACTIONS: usize = 10_000;
 pub const DEFAULT_MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -56,13 +56,26 @@ impl MempoolConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdmissionContext {
     pub network_id: NetworkId,
     /// Height of the block that would include a newly admitted transaction.
     pub next_block_height: u64,
     /// Orchard anchor from the currently selected canonical parent state.
     pub orchard_anchor: Hash32,
+    /// Nullifiers already spent on the selected canonical branch.
+    pub spent_nullifiers: HashSet<Hash32>,
+}
+
+impl AdmissionContext {
+    pub fn from_chain_state(network_id: NetworkId, next_block_height: u64, state: &ChainState) -> Self {
+        Self {
+            network_id,
+            next_block_height,
+            orchard_anchor: state.orchard_anchor(),
+            spent_nullifiers: state.spent_nullifiers().clone(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -165,7 +178,9 @@ impl Mempool {
         }
 
         for nullifier in transaction.nullifiers() {
-            if self.nullifier_owner.contains_key(nullifier) {
+            if context.spent_nullifiers.contains(nullifier)
+                || self.nullifier_owner.contains_key(nullifier)
+            {
                 return Err(AdmissionError::NullifierConflict);
             }
         }
@@ -302,6 +317,7 @@ mod tests {
             network_id: NetworkId::new([1; 16]),
             next_block_height: 10,
             orchard_anchor: Hash32::new([2; 32]),
+            spent_nullifiers: HashSet::new(),
         }
     }
 
@@ -366,7 +382,8 @@ mod tests {
         let mut pool = Mempool::new(MempoolConfig { minimum_fee_per_byte: 0, ..Default::default() }).unwrap();
         let peer = Hash32::new([8; 32]);
         pool.admit(tx(3, 10), peer, context(), &TestVerifier).unwrap();
-        let next = AdmissionContext { next_block_height: 21, ..context() };
+        let mut next = context();
+        next.next_block_height = 21;
         let summary = pool.revalidate_after_reorg(next, &TestVerifier);
         assert_eq!(summary, RevalidationSummary { examined: 1, retained: 0, dropped: 1 });
         assert!(pool.is_empty());
