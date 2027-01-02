@@ -111,7 +111,7 @@ fn create_local_testnet(config_path: &Path) -> Result<()> {
         network_id,
         BlockHeight::new(0),
         vec![founder_commitment],
-        founder_proof,
+        founder_proof_bytes.clone(),
     ).map_err(|error| anyhow::anyhow!("cannot construct local Genesis coinbase: {error:?}"))?;
     let verifier = IronwoodConsensusVerifier::new(&descriptor)
         .map_err(|error| anyhow::anyhow!("cannot initialize local Ironwood verifier: {error:?}"))?;
