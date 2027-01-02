@@ -33,3 +33,13 @@ peer_identity.pb.tmp-*
 /guix-build-*
 
 /ci/scratch/
+
+# Disposable local HOREN testnet material (never commit local founder keys).
+horen-local-testnet*.toml
+*-node2.toml
+*-node1-data/
+*-node2-data/
+horen-node1.log
+horen-node2.log
+*.local-testnet-ready
+founder-testnet-key.hex
