@@ -11,7 +11,7 @@
 
 use horen_primitives::Hash32;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 const BLOCKS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("blocks_v1");
@@ -207,6 +207,14 @@ fn encode_undo(entries: &[(Vec<u8>, Option<Vec<u8>>)]) -> Result<Vec<u8>, Storag
 }
 fn decode_undo(bytes: &[u8]) -> Result<Vec<StateChange>, StorageError> { decode_changes(bytes) }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StorageAudit {
+    pub blocks: usize,
+    pub canonical_blocks: usize,
+    pub state_entries: usize,
+    pub undo_records: usize,
+}
+
 pub struct ChainStore { db: Database }
 
 impl ChainStore {
@@ -214,6 +222,170 @@ impl ChainStore {
         let path = path.as_ref();
         let db = if path.exists() { Database::open(path).map_err(fail)? } else { Database::create(path).map_err(fail)? };
         Ok(Self { db })
+    }
+
+    /// Audit every stored block/delta, the canonical ancestry, undo records
+    /// and the materialized state. This is a corruption detector, not a
+    /// consensus verifier; callers still validate block consensus separately.
+    pub fn audit_storage_integrity(&self) -> Result<StorageAudit, StorageError> {
+        let read = self.db.begin_read().map_err(fail)?;
+        let mut blocks_by_hash = HashMap::<Hash32, BlockRecord>::new();
+        {
+            let table = read.open_table(BLOCKS).map_err(fail)?;
+            for entry in table.iter().map_err(fail)? {
+                let (key, value) = entry.map_err(fail)?;
+                let hash: [u8; 32] = key.value().try_into()
+                    .map_err(|_| StorageError("stored block key is not 32 bytes".into()))?;
+                let hash = Hash32::new(hash);
+                let block = decode_block(value.value(), hash)?;
+                if blocks_by_hash.insert(hash, block).is_some() {
+                    return Err(StorageError("duplicate stored block hash".into()));
+                }
+            }
+        }
+
+        let mut deltas_by_hash = HashMap::<Hash32, Vec<StateChange>>::new();
+        {
+            let table = read.open_table(DELTAS).map_err(fail)?;
+            for entry in table.iter().map_err(fail)? {
+                let (key, value) = entry.map_err(fail)?;
+                let hash: [u8; 32] = key.value().try_into()
+                    .map_err(|_| StorageError("stored delta key is not 32 bytes".into()))?;
+                let hash = Hash32::new(hash);
+                if !blocks_by_hash.contains_key(&hash) {
+                    return Err(StorageError("state delta references an unknown block".into()));
+                }
+                let changes = decode_changes(value.value())?;
+                if deltas_by_hash.insert(hash, changes).is_some() {
+                    return Err(StorageError("duplicate stored state delta".into()));
+                }
+            }
+        }
+
+        let mut undo_by_hash = HashMap::<Hash32, Vec<StateChange>>::new();
+        {
+            let table = read.open_table(UNDO).map_err(fail)?;
+            for entry in table.iter().map_err(fail)? {
+                let (key, value) = entry.map_err(fail)?;
+                let hash: [u8; 32] = key.value().try_into()
+                    .map_err(|_| StorageError("stored undo key is not 32 bytes".into()))?;
+                let hash = Hash32::new(hash);
+                let block = blocks_by_hash.get(&hash)
+                    .ok_or_else(|| StorageError("undo record references an unknown block".into()))?;
+                if block.height == 0 {
+                    return Err(StorageError("genesis must not have an undo record".into()));
+                }
+                let changes = decode_undo(value.value())?;
+                if undo_by_hash.insert(hash, changes).is_some() {
+                    return Err(StorageError("duplicate stored undo record".into()));
+                }
+            }
+        }
+
+        let mut canonical_by_height = BTreeMap::<u64, Hash32>::new();
+        {
+            let table = read.open_table(CANONICAL).map_err(fail)?;
+            for entry in table.iter().map_err(fail)? {
+                let (key, value) = entry.map_err(fail)?;
+                let height_bytes: [u8; 8] = key.value().try_into()
+                    .map_err(|_| StorageError("canonical height key is not 8 bytes".into()))?;
+                let hash_bytes: [u8; 32] = value.value().try_into()
+                    .map_err(|_| StorageError("canonical block hash is not 32 bytes".into()))?;
+                if canonical_by_height.insert(u64::from_be_bytes(height_bytes), Hash32::new(hash_bytes)).is_some() {
+                    return Err(StorageError("duplicate canonical height".into()));
+                }
+            }
+        }
+
+        let (meta_tip, meta_genesis) = {
+            let table = read.open_table(META).map_err(fail)?;
+            let tip = table.get(META_TIP).map_err(fail)?
+                .map(|value| value.value().try_into().map(Hash32::new)
+                    .map_err(|_| StorageError("corrupt canonical tip metadata".into())))
+                .transpose()?;
+            let genesis = table.get(META_GENESIS).map_err(fail)?
+                .map(|value| value.value().try_into().map(Hash32::new)
+                    .map_err(|_| StorageError("corrupt genesis metadata".into())))
+                .transpose()?;
+            (tip, genesis)
+        };
+
+        let mut materialized_state = BTreeMap::<Vec<u8>, Vec<u8>>::new();
+        {
+            let table = read.open_table(STATE).map_err(fail)?;
+            for entry in table.iter().map_err(fail)? {
+                let (key, value) = entry.map_err(fail)?;
+                let key = key.value();
+                let value = value.value();
+                if key.is_empty() || key.len() > MAX_KEY_BYTES || value.len() > MAX_VALUE_BYTES {
+                    return Err(StorageError("materialized state entry exceeds storage bounds".into()));
+                }
+                materialized_state.insert(key.to_vec(), value.to_vec());
+            }
+        }
+        drop(read);
+
+        for (hash, block) in &blocks_by_hash {
+            if !deltas_by_hash.contains_key(hash) {
+                return Err(StorageError("stored block has no state delta".into()));
+            }
+            match block.parent {
+                None if block.height == 0 => {}
+                None => return Err(StorageError("non-genesis block has no parent".into())),
+                Some(parent_hash) => {
+                    let parent = blocks_by_hash.get(&parent_hash)
+                        .ok_or_else(|| StorageError("stored block parent is missing".into()))?;
+                    if parent.height.checked_add(1) != Some(block.height)
+                        || block.cumulative_work <= parent.cumulative_work
+                    {
+                        return Err(StorageError("stored block ancestry or cumulative work is inconsistent".into()));
+                    }
+                }
+            }
+        }
+
+        let mut replayed_state = BTreeMap::<Vec<u8>, Vec<u8>>::new();
+        let mut previous_hash = None;
+        for (expected_height, (height, hash)) in canonical_by_height.iter().enumerate() {
+            if *height != expected_height as u64 {
+                return Err(StorageError("canonical height index contains a gap".into()));
+            }
+            let block = blocks_by_hash.get(hash)
+                .ok_or_else(|| StorageError("canonical index references a missing block".into()))?;
+            if block.height != *height || block.parent != previous_hash {
+                return Err(StorageError("canonical ancestry does not match height index".into()));
+            }
+            if *height > 0 && !undo_by_hash.contains_key(hash) {
+                return Err(StorageError("canonical block is missing its undo record".into()));
+            }
+            for change in deltas_by_hash.get(hash).ok_or_else(|| StorageError("canonical delta missing".into()))? {
+                match &change.value {
+                    Some(value) => { replayed_state.insert(change.key.clone(), value.clone()); }
+                    None => { replayed_state.remove(&change.key); }
+                }
+            }
+            previous_hash = Some(*hash);
+        }
+
+        match (canonical_by_height.first_key_value(), canonical_by_height.last_key_value(), meta_genesis, meta_tip) {
+            (None, None, None, None) if blocks_by_hash.is_empty() => {}
+            (Some((zero, genesis)), Some((last_height, tip)), Some(meta_genesis), Some(meta_tip))
+                if *zero == 0 && *genesis == meta_genesis && *tip == meta_tip
+                    && previous_hash == Some(meta_tip)
+                    && *last_height as usize + 1 == canonical_by_height.len() => {}
+            _ => return Err(StorageError("canonical indexes and chain metadata disagree".into())),
+        }
+
+        if replayed_state != materialized_state {
+            return Err(StorageError("materialized chain state differs from replayed canonical deltas".into()));
+        }
+
+        Ok(StorageAudit {
+            blocks: blocks_by_hash.len(),
+            canonical_blocks: canonical_by_height.len(),
+            state_entries: materialized_state.len(),
+            undo_records: undo_by_hash.len(),
+        })
     }
 
     /// Persist a fully validated block and its deterministic state delta.
@@ -618,6 +790,49 @@ mod tests {
     }
     fn change(key: &[u8], value: Option<&[u8]>) -> StateChange {
         StateChange { key: key.to_vec(), value: value.map(ToOwned::to_owned) }
+    }
+
+    #[test]
+    fn storage_audit_checks_reopened_database_and_state_replay() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("audit.redb");
+        let genesis = block(41, None, 0, 0);
+        let one = block(42, Some(genesis.hash), 1, 1);
+        {
+            let store = ChainStore::open(&path).unwrap();
+            store.initialize_genesis(&genesis, &[change(b"balance", Some(b"10"))]).unwrap();
+            store.insert_block(&one, &[change(b"balance", Some(b"9"))]).unwrap();
+            assert!(store.activate_tip(one.hash).unwrap());
+            assert_eq!(store.audit_storage_integrity().unwrap().canonical_blocks, 2);
+        }
+        let reopened = ChainStore::open(&path).unwrap();
+        let audit = reopened.audit_storage_integrity().unwrap();
+        assert_eq!(audit.blocks, 2);
+        assert_eq!(audit.canonical_blocks, 2);
+        assert_eq!(audit.state_entries, 1);
+        assert_eq!(audit.undo_records, 1);
+    }
+
+    #[test]
+    fn storage_audit_fails_closed_when_materialized_state_is_corrupted() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("corrupt.redb");
+        let genesis = block(51, None, 0, 0);
+        {
+            let store = ChainStore::open(&path).unwrap();
+            store.initialize_genesis(&genesis, &[change(b"balance", Some(b"10"))]).unwrap();
+        }
+        {
+            let db = Database::open(&path).unwrap();
+            let write = db.begin_write().unwrap();
+            {
+                let mut state = write.open_table(STATE).unwrap();
+                state.insert(b"balance".as_slice(), b"999".as_slice()).unwrap();
+            }
+            write.commit().unwrap();
+        }
+        let reopened = ChainStore::open(&path).unwrap();
+        assert!(reopened.audit_storage_integrity().is_err());
     }
 
     #[test]
