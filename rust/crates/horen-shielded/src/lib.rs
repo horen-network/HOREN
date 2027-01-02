@@ -8,6 +8,7 @@
 
 use blake3::Hasher;
 use horen_primitives::{Amount, BlockHeight, Hash32, NetworkId};
+use incrementalmerkletree::{frontier::Frontier, Hashable, Level, Position};
 use orchard::{
     bundle::{Authorization, Authorized, BatchError, BatchValidator, Bundle, BundleVersion, Flags, TxVersion},
     builder::{BuildError, Builder, BundleType, InProgress, Unproven, Unauthorized},
@@ -24,6 +25,106 @@ use zcash_protocol::{consensus::BranchId, value::ZatBalance};
 const TRANSACTION_SIGHASH_DOMAIN: &[u8] = b"HOREN_IRONWOOD_TX_SIGHASH_V1";
 const COINBASE_SIGHASH_DOMAIN: &[u8] = b"HOREN_IRONWOOD_COINBASE_SIGHASH_V1";
 pub const MAX_IRONWOOD_BUNDLE_BYTES: usize = 1_000_000;
+
+pub const ORCHARD_TREE_DEPTH: u8 = 32;
+
+/// Canonical serialization of the compact Orchard commitment-tree frontier.
+/// It contains at most 32 field elements and is suitable for consensus state.
+pub fn empty_orchard_frontier() -> Vec<u8> {
+    vec![1, 0]
+}
+
+pub fn append_orchard_commitments(
+    encoded_frontier: &[u8],
+    commitments: &[Hash32],
+) -> Result<Vec<u8>, OrchardTreeError> {
+    let mut frontier = decode_orchard_frontier(encoded_frontier)?;
+    for commitment in commitments {
+        let leaf = Option::<orchard::tree::MerkleHashOrchard>::from(
+            orchard::tree::MerkleHashOrchard::from_bytes(commitment.as_bytes()),
+        ).ok_or(OrchardTreeError::InvalidCommitment)?;
+        if !frontier.append(leaf) {
+            return Err(OrchardTreeError::TreeFull);
+        }
+    }
+    Ok(encode_orchard_frontier(&frontier))
+}
+
+pub fn orchard_tree_root(encoded_frontier: &[u8]) -> Result<Hash32, OrchardTreeError> {
+    let frontier = decode_orchard_frontier(encoded_frontier)?;
+    Ok(Hash32::new(frontier.root().to_bytes()))
+}
+
+pub fn orchard_tree_size(encoded_frontier: &[u8]) -> Result<u64, OrchardTreeError> {
+    Ok(decode_orchard_frontier(encoded_frontier)?.tree_size())
+}
+
+fn encode_orchard_frontier(
+    frontier: &Frontier<orchard::tree::MerkleHashOrchard, ORCHARD_TREE_DEPTH>,
+) -> Vec<u8> {
+    let mut out = vec![1];
+    match frontier.value() {
+        None => out.push(0),
+        Some(value) => {
+            out.push(1);
+            out.extend_from_slice(&u64::from(value.position()).to_le_bytes());
+            out.extend_from_slice(&value.leaf().to_bytes());
+            out.push(value.ommers().len() as u8);
+            for ommer in value.ommers() {
+                out.extend_from_slice(&ommer.to_bytes());
+            }
+        }
+    }
+    out
+}
+
+fn decode_orchard_frontier(
+    bytes: &[u8],
+) -> Result<Frontier<orchard::tree::MerkleHashOrchard, ORCHARD_TREE_DEPTH>, OrchardTreeError> {
+    if bytes == [1, 0] {
+        return Ok(Frontier::empty());
+    }
+    if bytes.len() < 43 || bytes[0] != 1 || bytes[1] != 1 {
+        return Err(OrchardTreeError::InvalidFrontierEncoding);
+    }
+    let position = u64::from_le_bytes(bytes[2..10].try_into()
+        .map_err(|_| OrchardTreeError::InvalidFrontierEncoding)?);
+    let leaf_bytes: [u8; 32] = bytes[10..42].try_into()
+        .map_err(|_| OrchardTreeError::InvalidFrontierEncoding)?;
+    let leaf = Option::<orchard::tree::MerkleHashOrchard>::from(
+        orchard::tree::MerkleHashOrchard::from_bytes(&leaf_bytes),
+    ).ok_or(OrchardTreeError::InvalidFrontierEncoding)?;
+    let count = bytes[42] as usize;
+    if count > ORCHARD_TREE_DEPTH as usize
+        || bytes.len() != 43usize.checked_add(count.checked_mul(32)
+            .ok_or(OrchardTreeError::InvalidFrontierEncoding)?)
+            .ok_or(OrchardTreeError::InvalidFrontierEncoding)?
+    {
+        return Err(OrchardTreeError::InvalidFrontierEncoding);
+    }
+    let mut ommers = Vec::with_capacity(count);
+    for chunk in bytes[43..].chunks_exact(32) {
+        let raw: [u8; 32] = chunk.try_into()
+            .map_err(|_| OrchardTreeError::InvalidFrontierEncoding)?;
+        let node = Option::<orchard::tree::MerkleHashOrchard>::from(
+            orchard::tree::MerkleHashOrchard::from_bytes(&raw),
+        ).ok_or(OrchardTreeError::InvalidFrontierEncoding)?;
+        ommers.push(node);
+    }
+    let frontier = Frontier::from_parts(Position::from(position), leaf, ommers)
+        .map_err(|_| OrchardTreeError::InvalidFrontierEncoding)?;
+    if encode_orchard_frontier(&frontier) != bytes {
+        return Err(OrchardTreeError::InvalidFrontierEncoding);
+    }
+    Ok(frontier)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OrchardTreeError {
+    InvalidFrontierEncoding,
+    InvalidCommitment,
+    TreeFull,
+}
 
 /// The only shielded bundle version accepted for new HOREN funds.
 pub const fn bundle_version() -> BundleVersion {
@@ -595,6 +696,26 @@ mod tests {
         IronwoodVerifier::new()
             .verify_coinbase_bundle(&bundle, amount, sighash, &mut rng)
             .unwrap();
+    }
+
+    #[test]
+    fn orchard_frontier_is_canonical_incremental_and_matches_empty_anchor() {
+        let empty = empty_orchard_frontier();
+        assert_eq!(orchard_tree_size(&empty).unwrap(), 0);
+        assert_eq!(
+            orchard_tree_root(&empty).unwrap().as_bytes(),
+            &orchard::tree::Anchor::empty_tree().to_bytes(),
+        );
+        let first = Hash32::new([1; 32]);
+        let second = Hash32::new([2; 32]);
+        let one = append_orchard_commitments(&empty, &[first]).unwrap();
+        let two = append_orchard_commitments(&one, &[second]).unwrap();
+        assert_eq!(orchard_tree_size(&two).unwrap(), 2);
+        assert_ne!(orchard_tree_root(&one).unwrap(), orchard_tree_root(&two).unwrap());
+        assert_eq!(append_orchard_commitments(&empty, &[first, second]).unwrap(), two);
+        let mut malformed = two.clone();
+        malformed.push(0);
+        assert_eq!(orchard_tree_root(&malformed), Err(OrchardTreeError::InvalidFrontierEncoding));
     }
 
     #[test]
