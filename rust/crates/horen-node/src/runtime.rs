@@ -344,3 +344,77 @@ fn reject_frame(network: &NetworkConfig, code: u16, reason: &str) -> Result<Vec<
 }
 
 use horen_network::HorenBehaviourEvent;
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horen_network::{Frame, HeaderBatch, NetworkConfig, MAX_FRAME_PAYLOAD_BYTES};
+    use horen_primitives::NetworkId;
+
+    fn network() -> NetworkConfig {
+        NetworkConfig::new(
+            *b"HRN1",
+            NetworkId::new([7; 16]),
+            Hash32::new([9; 32]),
+            1,
+            MAX_FRAME_PAYLOAD_BYTES,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn empty_chain_locator_starts_at_configured_genesis() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ChainStore::open(directory.path().join("chain.redb")).unwrap();
+        let genesis = Hash32::new([9; 32]);
+
+        assert_eq!(build_locator(&store, genesis).unwrap(), vec![genesis]);
+    }
+
+    #[test]
+    fn empty_chain_answers_header_request_without_inventing_headers() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ChainStore::open(directory.path().join("chain.redb")).unwrap();
+        let network = network();
+        let request = GetHeadersRequest {
+            locator: vec![network.genesis_hash()],
+            stop_hash: Hash32::new([0; 32]),
+        };
+        let request_frame = Frame::new(
+            MessageKind::GetHeaders,
+            request.encode().unwrap(),
+        )
+        .unwrap()
+        .encode(&network)
+        .unwrap();
+
+        let response = serve_sync_request(&store, &network, &request_frame).unwrap();
+        let response_frame = Frame::decode(&network, &response).unwrap();
+        assert_eq!(response_frame.kind(), MessageKind::Headers);
+        assert!(HeaderBatch::decode(response_frame.payload()).unwrap().headers.is_empty());
+    }
+
+    #[test]
+    fn unknown_block_request_returns_explicit_rejection() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ChainStore::open(directory.path().join("chain.redb")).unwrap();
+        let network = network();
+        let request = GetBlockRequest {
+            block_hash: Hash32::new([0x44; 32]),
+        };
+        let request_frame = Frame::new(
+            MessageKind::GetBlock,
+            request.encode().to_vec(),
+        )
+        .unwrap()
+        .encode(&network)
+        .unwrap();
+
+        let response = serve_sync_request(&store, &network, &request_frame).unwrap();
+        let response_frame = Frame::decode(&network, &response).unwrap();
+        assert_eq!(response_frame.kind(), MessageKind::Reject);
+        let rejection = RejectMessage::decode(response_frame.payload()).unwrap();
+        assert_eq!(rejection.code, 1);
+    }
+}
