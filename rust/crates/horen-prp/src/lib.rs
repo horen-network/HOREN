@@ -297,7 +297,7 @@ impl CredentialIssuer {
     }
 }
 
-fn random_nonzero_scalar<R: Rng>(rng: &mut R) -> Result<Scalar, PrpError> {
+fn random_nonzero_scalar<R: Rng + rand::CryptoRng>(rng: &mut R) -> Result<Scalar, PrpError> {
     for _ in 0..128 {
         let mut bytes = [0u8; 32];
         rng.fill(&mut bytes);
