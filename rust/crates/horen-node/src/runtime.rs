@@ -62,9 +62,21 @@ pub async fn run(config: NodeConfig) -> Result<()> {
             if local_genesis != network.genesis_hash() {
                 bail!("local chain database genesis does not match configured genesis_hash");
             }
+            let stored_genesis = chain_store.get_block(local_genesis)?
+                .context("canonical genesis block is missing from storage")?;
+            let configured_header = hex::decode(&config.genesis_header)
+                .context("configured genesis_header is invalid hexadecimal")?;
+            let configured_body = hex::decode(&config.genesis_body)
+                .context("configured genesis_body is invalid hexadecimal")?;
+            if stored_genesis.header != configured_header
+                || stored_genesis.body != configured_body
+                || stored_genesis.cumulative_work != [0; 32]
+            {
+                bail!("stored Genesis record does not match the configured v2 anchor");
+            }
             info!(height = tip.height, hash = %hex::encode(tip.hash.as_bytes()), "local canonical chain loaded");
         }
-        None => info!("chain database is empty; configured genesis is not initialized yet"),
+        None => bail!("chain database is empty; a proof-verified Genesis v2 record must be initialized before the node can start"),
     }
 
     info!(%peer_id, "HOREN node runtime started");
