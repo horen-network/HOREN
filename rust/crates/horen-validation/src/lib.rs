@@ -1416,6 +1416,67 @@ mod tests {
     }
 
     #[test]
+    fn v2_branch_acceptance_validates_reward_and_atomically_activates_working_block() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ChainStore::open(directory.path().join("chain.redb")).unwrap();
+        let descriptor = GenesisDescriptorV2::new(
+            NetworkId::new([4; 16]), 1_800_000_000, PowTarget::new([0xff; 32]),
+            [7; 32], Hash32::new([8; 32]),
+        );
+        let founder_coinbase = CoinbaseTransaction::new(
+            NetworkId::new([4; 16]), BlockHeight::new(0),
+            vec![Hash32::new([8; 32])], vec![1, 2, 3, 4],
+        ).unwrap();
+        let genesis = build_genesis_v2(
+            &descriptor, founder_coinbase,
+            &AcceptCoinbase { expected: horen_consensus::FOUNDER_ALLOCATION },
+        ).unwrap();
+        let (genesis_record, genesis_changes) = genesis.into_storage_parts().unwrap();
+        store.initialize_genesis(&genesis_record, &genesis_changes).unwrap();
+
+        let reward_output = Hash32::new([11; 32]);
+        let coinbase = CoinbaseTransaction::new(
+            descriptor.network_id(), BlockHeight::new(1),
+            vec![reward_output], vec![5, 6, 7, 8],
+        ).unwrap();
+        let body = BlockBody::new_with_coinbase(coinbase, Vec::new()).unwrap();
+        let mut expected_state = genesis.state.clone();
+        expected_state.apply_issuance(
+            horen_consensus::INITIAL_MINER_SUBSIDY,
+            horen_consensus::MAXIMUM_SUPPLY,
+        ).unwrap();
+        expected_state.apply_coinbase_outputs(&[reward_output]).unwrap();
+        let header = BlockHeader::new(
+            descriptor.network_id(), BlockHeight::new(1), genesis.id,
+            descriptor.timestamp() + 120, body.transaction_root().unwrap(),
+            expected_state.state_commitment(), descriptor.initial_target(), 0,
+        );
+
+        let outcome = validate_and_store_block_with_derived_context_v2(
+            &store,
+            &header,
+            &body,
+            descriptor.timestamp() + 120,
+            &descriptor,
+            &FixedPow,
+            &AlwaysAccept,
+            &AcceptCoinbase { expected: horen_consensus::INITIAL_MINER_SUBSIDY },
+        ).unwrap();
+
+        assert!(outcome.activated);
+        assert_eq!(store.tip().unwrap().unwrap().height, 1);
+        let persisted_state = ChainState::from_storage_entries(
+            store.state_entries_at(outcome.hash).unwrap()
+        ).unwrap();
+        assert_eq!(
+            persisted_state.total_issued(),
+            horen_consensus::FOUNDER_ALLOCATION
+                .checked_add(horen_consensus::INITIAL_MINER_SUBSIDY).unwrap()
+        );
+        assert!(persisted_state.contains_output_commitment(&reward_output));
+    }
+
+    #[test]
     fn v2_context_derivation_uses_the_stored_unmined_genesis_anchor() {
         let directory = tempfile::tempdir().unwrap();
         let store = ChainStore::open(directory.path().join("chain.redb")).unwrap();
