@@ -244,15 +244,15 @@ mod tests {
     }
 
     #[test]
-    fn config_accepts_matching_deterministic_genesis_vector() {
+    fn config_rejects_synthetic_genesis_vector_without_real_ironwood_proof() {
         let config = vector_config();
-        assert!(config.validate().is_ok());
+        assert!(config.validate().is_err());
     }
 
     #[test]
-    fn config_rejects_genesis_hash_not_bound_to_descriptor_header_and_body() {
+    fn config_rejects_genesis_descriptor_with_wrong_network() {
         let mut config = vector_config();
-        config.genesis_hash = "00".repeat(32);
+        config.network_id = "02020202020202020202020202020202".to_owned();
         assert!(config.validate().is_err());
     }
 
