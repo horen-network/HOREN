@@ -302,7 +302,7 @@ fn random_nonzero_scalar<R: Rng>(rng: &mut R) -> Result<Scalar, PrpError> {
         let mut bytes = [0u8; 32];
         rng.fill(&mut bytes);
         if let Ok(scalar) = affinidi_bbs::hash::scalar_from_bytes(&bytes) {
-            if scalar != Scalar::ZERO { return Ok(scalar); }
+            if scalar != Scalar::from(0u64) { return Ok(scalar); }
         }
     }
     Err(PrpError::CredentialIssuanceFailed)
