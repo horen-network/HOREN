@@ -155,6 +155,29 @@ pub fn mine_header(
     mine_header_with(header, &engine, max_attempts)
 }
 
+/// Resolve the RandomX key from the candidate branch and mine without
+/// accidentally consulting the active-chain tip.
+pub fn mine_header_for_branch<F>(
+    header: BlockHeader,
+    genesis_bootstrap_key: &[u8; 32],
+    block_hash_at: F,
+    max_attempts: u64,
+) -> Result<Option<MinedHeader>, KeyScheduleErrorOrMining>
+where
+    F: FnOnce(u64) -> Option<Hash32>,
+{
+    let key = resolve_randomx_key(header.height().get(), genesis_bootstrap_key, block_hash_at)
+        .map_err(KeyScheduleErrorOrMining::KeySchedule)?;
+    mine_header(header, &key, max_attempts)
+        .map_err(KeyScheduleErrorOrMining::Mining)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyScheduleErrorOrMining {
+    KeySchedule(KeyScheduleError),
+    Mining(MiningError),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
