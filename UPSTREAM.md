@@ -143,7 +143,7 @@ HOREN v0.1 engineering decisions now implemented in source:
 - Monetary profile: 21,000,000 HOREN hard cap; 100,000,000 atomic units per HOREN; founder allocation exactly 10% (2,100,000 HOREN), created once at Genesis and immediately spendable; mining budget 18,900,000 HOREN; initial subsidy 9 HOREN; halving every 1,051,200 blocks; integer-only right-shift reward schedule with final subsidy clamped to the remaining budget. The final issuance block is height 10,334,401 and its exact remaining subsidy is 436,800 atomic units.
 - Genesis descriptor v2 is fixed-width (124 bytes), includes the profile version, network identity, timestamp, initial target, RandomX bootstrap key and public founder recipient commitment; it has no founder vesting fields.
 - Genesis is a deterministic unmined anchor with nonce zero. The v2 Genesis ID is domain-separated BLAKE3 over the descriptor commitment, canonical header, canonical body length and canonical body bytes. Height one is the first RandomX-mined block.
-- RandomX key epoch/delay are 2,048/64 blocks and are defined in the consensus profile crate; the PoW crate re-exports the constants and resolves the key against the candidate branch.
+- Initial PoW target is 2^240 (65,535 expected hashes); RandomX key epoch/delay are 2,048/64 blocks and are defined in the consensus profile crate; the PoW crate re-exports the constants and resolves the key against the candidate branch.
 - The local nonce miner uses the same ProofOfWork interface and target comparison as block validation, with a bounded attempt budget.
 - Transaction Merkle root v2 commits the leaf count. State root v4 uses independent count-committing Merkle sets for nullifiers and output commitments, plus cumulative issuance.
 
