@@ -448,10 +448,14 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                     if connected_bootstrap.contains(&key) {
                         continue;
                     }
-                    let (attempt, last_attempt) = bootstrap_retry.get(&key).copied()
-                        .unwrap_or((0, now - Duration::from_secs(300)));
-                    let backoff_seconds = (5u64.saturating_mul(1u64 << attempt.min(6))).min(300);
-                    if now.duration_since(last_attempt) < Duration::from_secs(backoff_seconds) {
+                    let (attempt, due) = match bootstrap_retry.get(&key).copied() {
+                        Some((attempt, last_attempt)) => {
+                            let backoff_seconds = (5u64.saturating_mul(1u64 << attempt.min(6))).min(300);
+                            (attempt, now.duration_since(last_attempt) >= Duration::from_secs(backoff_seconds))
+                        }
+                        None => (0, true),
+                    };
+                    if !due {
                         continue;
                     }
                     match swarm.dial(address.clone()) {
