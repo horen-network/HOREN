@@ -826,7 +826,7 @@ mod tests {
     struct RejectProofs;
 
     impl ProofVerifier for RejectProofs {
-        fn verify(&self, _: &ShieldedTransaction) -> bool {
+        fn verify(&self, _: &ShieldedTransaction, _: Hash32) -> bool {
             false
         }
     }
@@ -932,6 +932,7 @@ mod tests {
             &test_transaction(network, 4, 5),
             network,
             BlockHeight::new(10),
+            ChainState::default().orchard_anchor(),
             &AcceptProofs,
         ).unwrap();
         let rebuilt = ChainState::from_storage_entries(state.storage_entries()).unwrap();
