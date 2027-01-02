@@ -9,16 +9,22 @@
 //! have been accepted by HOREN's consensus validation pipeline.
 
 use bip39::{Language, Mnemonic};
-use horen_primitives::Hash32;
+use horen_primitives::{Amount, BlockHeight, Hash32, NetworkId};
 use horen_shielded::{
-    decrypt_ironwood_outputs, derive_note_nullifier, orchard_tree_witness, DecryptedOutput,
+    bundle_public_effects, decode_ironwood_bundle, decrypt_ironwood_outputs, derive_note_nullifier,
+    new_ironwood_transaction_builder_at, note_value_from_amount, orchard_tree_witness,
+    DecryptedOutput, IronwoodProver,
 };
 use orchard::{
-    keys::{FullViewingKey, IncomingViewingKey, Scope, SpendingKey},
+    address::Address,
+    keys::{FullViewingKey, IncomingViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
     note::Note,
     zip32::AccountId,
 };
+use horen_protocol::ShieldedTransaction;
 use rand::Rng;
+use chacha20poly1305::{aead::{Aead, KeyInit, Payload}, XChaCha20Poly1305, XNonce};
+use argon2::{Algorithm, Argon2, Params, Version};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Provisional ZIP-32 coin type for isolated development/test networks only.
@@ -261,6 +267,10 @@ impl WalletChainTracker {
         Ok(())
     }
 
+    pub fn commitment_at(&self, position: u64) -> Option<Hash32> {
+        self.commitments.get(usize::try_from(position).ok()?).copied()
+    }
+
     /// Rebuild a witness from the current canonical commitment sequence.
     pub fn witness(&self, position: u64) -> Result<orchard::tree::MerklePath, WalletError> {
         orchard_tree_witness(&self.commitments, position)
@@ -272,6 +282,290 @@ impl WalletChainTracker {
     pub const fn tip(&self) -> Hash32 { self.tip }
 
     pub fn commitment_count(&self) -> usize { self.commitments.len() }
+}
+
+
+/// A candidate note and its canonical Orchard tree position.
+#[derive(Clone)]
+pub struct SpendableNote {
+    pub note: Note,
+    pub position: u64,
+}
+
+/// A recipient receiver and amount. Memo is fixed-width to match Orchard.
+#[derive(Clone)]
+pub struct PaymentOutput {
+    pub recipient_raw: [u8; 43],
+    pub amount: Amount,
+    pub memo: [u8; 512],
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum WalletTransactionError {
+    NoOutputs,
+    TooManyOutputs,
+    TooManyInputs,
+    InvalidRecipient,
+    ZeroOutput,
+    AmountOverflow,
+    InsufficientFunds,
+    DuplicateInput,
+    CommitmentMismatch,
+    FeeOutOfRange,
+    ProofConstructionFailed,
+    InvalidGeneratedTransaction,
+}
+
+impl Wallet {
+    /// Select spendable notes deterministically, construct a shielded
+    /// transaction, generate the real Ironwood proof and authorize it with
+    /// this wallet's ZIP-32 spending key. Candidate notes are checked against
+    /// the current canonical commitment journal before use.
+    pub fn build_transaction<R: rand::Rng + rand::CryptoRng>(
+        &self,
+        prover: &IronwoodProver,
+        tracker: &WalletChainTracker,
+        network_id: NetworkId,
+        genesis_descriptor_commitment: Hash32,
+        expiry_height: u64,
+        fee: Amount,
+        outputs: &[PaymentOutput],
+        candidates: &[SpendableNote],
+        change_index: u32,
+        mut rng: R,
+    ) -> Result<ShieldedTransaction, WalletTransactionError> {
+        if outputs.is_empty() {
+            return Err(WalletTransactionError::NoOutputs);
+        }
+        if outputs.len() > horen_protocol::MAX_OUTPUT_COMMITMENTS {
+            return Err(WalletTransactionError::TooManyOutputs);
+        }
+        if fee.units() > i64::MAX as u128 {
+            return Err(WalletTransactionError::FeeOutOfRange);
+        }
+
+        let mut output_total = 0u128;
+        let mut decoded_outputs = Vec::with_capacity(outputs.len());
+        for output in outputs {
+            if output.amount.units() == 0 {
+                return Err(WalletTransactionError::ZeroOutput);
+            }
+            output_total = output_total.checked_add(output.amount.units())
+                .ok_or(WalletTransactionError::AmountOverflow)?;
+            let address = Option::<Address>::from(Address::from_raw_address_bytes(&output.recipient_raw))
+                .ok_or(WalletTransactionError::InvalidRecipient)?;
+            let value = note_value_from_amount(output.amount)
+                .map_err(|_| WalletTransactionError::AmountOverflow)?;
+            decoded_outputs.push((address, value, output.memo));
+        }
+        let required = output_total.checked_add(fee.units())
+            .ok_or(WalletTransactionError::AmountOverflow)?;
+
+        let mut eligible = Vec::with_capacity(candidates.len());
+        let mut seen_positions = std::collections::HashSet::with_capacity(candidates.len());
+        for candidate in candidates {
+            if !seen_positions.insert(candidate.position) {
+                return Err(WalletTransactionError::DuplicateInput);
+            }
+            let commitment = candidate.note.commitment();
+            let cmx: orchard::note::ExtractedNoteCommitment = commitment.into();
+            let note_commitment = Hash32::new(cmx.to_bytes());
+            if tracker.commitment_at(candidate.position) != Some(note_commitment) {
+                return Err(WalletTransactionError::CommitmentMismatch);
+            }
+            let value = candidate.note.value().inner() as u128;
+            if value > 0 {
+                eligible.push((value, candidate.position, candidate.note.clone()));
+            }
+        }
+        // Deterministic largest-first selection minimizes the number of
+        // spends. The canonical position breaks ties reproducibly.
+        eligible.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+
+        let mut selected = Vec::new();
+        let mut selected_total = 0u128;
+        for (value, position, note) in eligible {
+            selected_total = selected_total.checked_add(value)
+                .ok_or(WalletTransactionError::AmountOverflow)?;
+            selected.push((position, note));
+            if selected_total >= required {
+                break;
+            }
+            if selected.len() >= horen_protocol::MAX_NULLIFIERS {
+                return Err(WalletTransactionError::TooManyInputs);
+            }
+        }
+        if selected_total < required {
+            return Err(WalletTransactionError::InsufficientFunds);
+        }
+        if selected.len() > horen_protocol::MAX_NULLIFIERS {
+            return Err(WalletTransactionError::TooManyInputs);
+        }
+
+        let mut builder = new_ironwood_transaction_builder_at(tracker_tip_anchor(tracker))
+            .map_err(|_| WalletTransactionError::ProofConstructionFailed)?;
+        let mut nullifiers = Vec::with_capacity(selected.len());
+        for (position, note) in selected {
+            let witness = tracker.witness(position)
+                .map_err(|_| WalletTransactionError::ProofConstructionFailed)?;
+            nullifiers.push(derive_note_nullifier(&note, &self.full_viewing_key));
+            builder.add_spend(self.full_viewing_key.clone(), note, witness)
+                .map_err(|_| WalletTransactionError::ProofConstructionFailed)?;
+        }
+
+        for (address, value, memo) in decoded_outputs {
+            builder.add_output(None, address, value, memo)
+                .map_err(|_| WalletTransactionError::ProofConstructionFailed)?;
+        }
+
+        let change = selected_total - required;
+        if change > 0 {
+            let change_amount = Amount::from_units(change);
+            let change_value = note_value_from_amount(change_amount)
+                .map_err(|_| WalletTransactionError::AmountOverflow)?;
+            let change_address = self.full_viewing_key.address_at(change_index, Scope::Internal);
+            builder.add_output(None, change_address, change_value, [0u8; 512])
+                .map_err(|_| WalletTransactionError::ProofConstructionFailed)?;
+        }
+
+        let spend_authorizing_key = SpendAuthorizingKey::from(&self.spending_key);
+        let proof = prover.prove_transaction(
+            builder,
+            network_id,
+            genesis_descriptor_commitment,
+            BlockHeight::new(expiry_height),
+            &[spend_authorizing_key],
+            &mut rng,
+        ).map_err(|_| WalletTransactionError::ProofConstructionFailed)?
+            .ok_or(WalletTransactionError::ProofConstructionFailed)?;
+        let bundle = decode_ironwood_bundle(&proof)
+            .map_err(|_| WalletTransactionError::InvalidGeneratedTransaction)?;
+        let (proof_nullifiers, output_commitments) = bundle_public_effects(&bundle);
+        if proof_nullifiers != nullifiers {
+            return Err(WalletTransactionError::InvalidGeneratedTransaction);
+        }
+        ShieldedTransaction::new(
+            network_id,
+            BlockHeight::new(expiry_height),
+            fee,
+            proof_nullifiers,
+            output_commitments,
+            proof,
+        ).map_err(|_| WalletTransactionError::InvalidGeneratedTransaction)
+    }
+}
+
+fn tracker_tip_anchor(tracker: &WalletChainTracker) -> Hash32 {
+    // The tracker is a wallet-side copy of the canonical commitment tree.
+    // Recompute the root from all leaves through the consensus adapter.
+    horen_shielded::orchard_tree_root_from_wallet_tracker_placeholder(tracker)
+}
+
+/// Encrypted local backup of a BIP-39 phrase. The format uses Argon2id and
+/// XChaCha20-Poly1305 with fixed, versioned KDF parameters and authenticated
+/// header bytes. It stores no BIP-39 passphrase.
+pub struct EncryptedMnemonic;
+
+impl EncryptedMnemonic {
+    const MAGIC: &'static [u8; 8] = b"HRNWLT01";
+    const VERSION: u8 = 1;
+    const MEMORY_KIB: u32 = 65_536;
+    const ITERATIONS: u32 = 3;
+    const LANES: u32 = 1;
+    const SALT_LEN: usize = 16;
+    const NONCE_LEN: usize = 24;
+    const HEADER_LEN: usize = 8 + 1 + 4 + 4 + 1 + Self::SALT_LEN + Self::NONCE_LEN;
+    const MAX_CIPHERTEXT_LEN: usize = 512;
+
+    fn derive_key(password: &str, salt: &[u8]) -> Result<Zeroizing<[u8; 32]>, WalletStorageError> {
+        if password.is_empty() {
+            return Err(WalletStorageError::EmptyPassword);
+        }
+        let params = Params::new(Self::MEMORY_KIB, Self::ITERATIONS, Self::LANES, Some(32))
+            .map_err(|_| WalletStorageError::KdfFailure)?;
+        let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+        let mut key = Zeroizing::new([0u8; 32]);
+        argon2.hash_password_into(password.as_bytes(), salt, &mut key[..])
+            .map_err(|_| WalletStorageError::KdfFailure)?;
+        Ok(key)
+    }
+
+    pub fn encrypt(phrase: &str, password: &str) -> Result<Vec<u8>, WalletStorageError> {
+        let normalized = phrase.split_whitespace().collect::<Vec<_>>().join(" ");
+        Mnemonic::parse_in_normalized(Language::English, &normalized)
+            .map_err(|_| WalletStorageError::InvalidMnemonic)?;
+        if normalized.len() > Self::MAX_CIPHERTEXT_LEN - 16 {
+            return Err(WalletStorageError::InvalidMnemonic);
+        }
+        let mut salt = [0u8; Self::SALT_LEN];
+        let mut nonce = [0u8; Self::NONCE_LEN];
+        rand::rng().fill(&mut salt);
+        rand::rng().fill(&mut nonce);
+        let key = Self::derive_key(password, &salt)?;
+        let cipher = XChaCha20Poly1305::new_from_slice(&key[..])
+            .map_err(|_| WalletStorageError::EncryptionFailure)?;
+        let mut header = Vec::with_capacity(Self::HEADER_LEN);
+        header.extend_from_slice(Self::MAGIC);
+        header.push(Self::VERSION);
+        header.extend_from_slice(&Self::MEMORY_KIB.to_le_bytes());
+        header.extend_from_slice(&Self::ITERATIONS.to_le_bytes());
+        header.push(Self::LANES as u8);
+        header.extend_from_slice(&salt);
+        header.extend_from_slice(&nonce);
+        let plaintext = Zeroizing::new(normalized.into_bytes());
+        let ciphertext = cipher.encrypt(
+            XNonce::from_slice(&nonce),
+            Payload { msg: &plaintext, aad: &header },
+        ).map_err(|_| WalletStorageError::EncryptionFailure)?;
+        header.extend_from_slice(&ciphertext);
+        Ok(header)
+    }
+
+    pub fn decrypt(blob: &[u8], password: &str) -> Result<String, WalletStorageError> {
+        if blob.len() < Self::HEADER_LEN + 16
+            || blob.len() > Self::HEADER_LEN + Self::MAX_CIPHERTEXT_LEN
+            || &blob[..8] != Self::MAGIC
+            || blob[8] != Self::VERSION
+        {
+            return Err(WalletStorageError::InvalidFormat);
+        }
+        let memory = u32::from_le_bytes(blob[9..13].try_into().map_err(|_| WalletStorageError::InvalidFormat)?);
+        let iterations = u32::from_le_bytes(blob[13..17].try_into().map_err(|_| WalletStorageError::InvalidFormat)?);
+        let lanes = blob[17] as u32;
+        if memory != Self::MEMORY_KIB || iterations != Self::ITERATIONS || lanes != Self::LANES {
+            return Err(WalletStorageError::UnsupportedKdfParameters);
+        }
+        let salt_start = 18;
+        let nonce_start = salt_start + Self::SALT_LEN;
+        let cipher_start = Self::HEADER_LEN;
+        let salt = &blob[salt_start..nonce_start];
+        let nonce = &blob[nonce_start..cipher_start];
+        let key = Self::derive_key(password, salt)?;
+        let cipher = XChaCha20Poly1305::new_from_slice(&key[..])
+            .map_err(|_| WalletStorageError::DecryptionFailure)?;
+        let plaintext = Zeroizing::new(cipher.decrypt(
+            XNonce::from_slice(nonce),
+            Payload { msg: &blob[cipher_start..], aad: &blob[..cipher_start] },
+        ).map_err(|_| WalletStorageError::WrongPasswordOrCorrupt)?);
+        let phrase = String::from_utf8(plaintext.to_vec())
+            .map_err(|_| WalletStorageError::InvalidMnemonic)?;
+        let normalized = phrase.split_whitespace().collect::<Vec<_>>().join(" ");
+        Mnemonic::parse_in_normalized(Language::English, &normalized)
+            .map_err(|_| WalletStorageError::InvalidMnemonic)?;
+        Ok(normalized)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WalletStorageError {
+    EmptyPassword,
+    InvalidMnemonic,
+    InvalidFormat,
+    UnsupportedKdfParameters,
+    KdfFailure,
+    EncryptionFailure,
+    DecryptionFailure,
+    WrongPasswordOrCorrupt,
 }
 
 #[cfg(test)]

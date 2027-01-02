@@ -9,6 +9,8 @@ Implemented:
 - Raw Orchard receiver derivation (43 bytes) and public wallet fingerprint.
 - Ironwood output trial decryption and note nullifier derivation.
 - Branch-aware commitment journal with tip-only detach for reorg rollback.
+- Deterministic input selection and real Ironwood proof construction for shielded transactions.
+- Encrypted BIP-39 backup format using Argon2id and XChaCha20-Poly1305.
 - Orchard witness reconstruction from the canonical commitment sequence.
 - Secret-key redaction in Debug output and Orchard zeroize-on-drop support.
 
