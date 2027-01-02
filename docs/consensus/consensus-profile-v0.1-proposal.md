@@ -1,6 +1,6 @@
 # HOREN consensus profile v0.1 — engineering proposal
 
-**Status: PROPOSAL ONLY — NOT CONSENSUS-ACTIVE**
+**Status: V0.1 ENGINEERING PROFILE FROZEN IN CODE — NOT YET PUBLIC-NETWORK ACTIVATED**
 
 This document records an engineering proposal and the implementation boundary found during the 2027-01-02 review. It does not silently activate network constants. A profile becomes normative only after ratification and deterministic vectors are reproduced independently.
 
@@ -14,9 +14,9 @@ This document records an engineering proposal and the implementation boundary fo
 - The allocation is public protocol economics, included in the hard cap.
 - Founder key material is generated and retained by the wallet owner. No hosted service, developer, validator, guardian, or administrator may recover, freeze, seize, or authorize the allocation.
 
-## 2. Concrete monetary candidate (requires explicit ratification)
+## 2. Frozen monetary profile v0.1
 
-The following candidate is arithmetically consistent and makes the economic design testable. It is not yet a network constant.
+The following values have now been selected and frozen as the HOREN v0.1 code profile in `horen-consensus::profile`. They are protocol constants, not operator configuration.
 
 | Parameter | Candidate | Rationale |
 |---|---:|---|
@@ -33,7 +33,7 @@ Every block clamps scheduled subsidy to the branch-local remaining mining budget
 
 The founder amount is derived as maximum_supply × 10 / 100 in atomic units. The candidate cap is divisible by ten, so no fractional atomic-unit rounding is needed. The genesis builder must reject any supplied founder amount that is not exactly this derived amount.
 
-**Do not hard-code this candidate until it is ratified and its deterministic vectors are committed.** Existing monetary code is parameterized and currently has no network profile constants.
+The constants are implemented in code and covered by authored integer-arithmetic tests. The Rust tests have not been executed in this environment because the Rust toolchain is unavailable; therefore the profile is frozen as an engineering decision but not yet independently verified or activated on a public network.
 
 ## 3. Header and genesis serialization findings
 
@@ -51,31 +51,27 @@ The existing Rust prototype has a fixed 170-byte block header:
 
 The decoder rejects truncation, trailing bytes, and unsupported versions. These are useful primitives, but not a complete normative Genesis Block format.
 
-The current GenesisDescriptor serializes network ID, timestamp, initial target, RandomX bootstrap key, monetary fields, and founder fields. Its v1 founder representation still encodes a vesting schedule. That conflicts with the approved immediately-spendable allocation. A versioned descriptor migration is required; do not reinterpret v1 bytes in place.
+The legacy `GenesisDescriptor` v1 still contains vesting fields and remains only for compatibility/fixtures. The node configuration now requires `GenesisDescriptorV2`, a 124-byte fixed-width descriptor that binds the v0.1 profile version and has no vesting or caller-supplied founder amount. Do not reinterpret v1 bytes in place.
 
-### Required genesis construction, still missing
+### Genesis v2 construction
 
-A deterministic genesis builder must:
-- accept a frozen network profile and public founder recipient commitment;
-- derive the 10% founder amount from the hard cap, never accept a caller-selected amount;
-- build the exact genesis body and initial shielded output;
-- derive initial state from the same genesis body;
-- compute transaction and state roots;
-- bind the complete canonical descriptor into the genesis commitment;
-- construct the exact header and calculate genesis PoW/block identifier under separately specified hash rules;
-- reject any mismatch between configured genesis ID, descriptor, header, body, and initialized state.
+The v2 implementation now provides `GenesisDescriptorV2`, `deterministic_genesis_id`, `initialize_genesis_state_v2`, and `build_genesis_v2`. The builder:
+- accepts a frozen network profile and public founder recipient commitment;
+- derives the 10% founder amount from the hard cap, never accepts a caller-selected amount;
+- requires a founder coinbase output and a verifier that proves exactly the founder allocation;
+- derives the initial branch state from the same founder commitment;
+- computes the transaction and state roots;
+- binds the complete canonical descriptor, profile version, canonical header and canonical body bytes into the Genesis ID;
+- constructs a height-zero, zero-nonce deterministic anchor. Genesis itself is not RandomX-mined; height one is the first PoW block;
+- rejects descriptor/header/root mismatches before returning the genesis block.
 
-The current storage initialize_genesis method is an atomic storage primitive only. It does not construct or consensus-validate a genesis block.
+`ChainStore::initialize_genesis` remains a storage-only atomic primitive. It now permits zero cumulative work for the deterministic unmined anchor. The caller must pass the result of `build_genesis_v2`; the storage layer itself does not validate consensus.
 
 ## 4. Genesis ID and PoW identity
 
 Current header validation returns the ProofOfWork digest as the block hash. The RandomX adapter hashes the canonical 170-byte header. GenesisDescriptor has a separate BLAKE3 descriptor commitment, but current code does not demonstrate that the final genesis block identifier commits to the complete descriptor and body.
 
-The protocol must choose exactly one rule:
-- block ID is the RandomX digest of the canonical header, with all genesis fields committed through the header roots; or
-- genesis has a distinct domain-separated identifier committing to descriptor + header + body, while RandomX remains the proof digest.
-
-These choices are not interchangeable. The selected rule must be consistent across P2P identity, sync namespace, storage, chain selection, and configuration.
+The selected v2 rule is a distinct domain-separated Genesis ID: `BLAKE3(HOREN_GENESIS_ID_V2 || descriptor_commitment || canonical_header || body_length_le_u64 || canonical_body)`. Genesis is a deterministic unmined anchor with nonce zero. Normal block IDs from height one onward remain the RandomX digest of the canonical header. P2P identity, sync namespace, storage and configuration use the configured Genesis ID.
 
 A real founder recipient commitment must be generated by the wallet from locally generated secret material. Do not generate or publish founder secrets in GitHub, configuration files, chat, or CI. Therefore a production Genesis ID cannot be finalized until the public recipient commitment and all other network inputs are fixed.
 
@@ -88,7 +84,7 @@ Existing code contains:
 - candidate-branch-relative key resolution;
 - genesis bootstrap-key path for early heights.
 
-The current schedule is a prototype, not a frozen HOREN consensus rule. The final profile must specify:
+The v0.1 profile now freezes a 2,048-block key epoch and 64-block delay in `horen-consensus::profile`, consumed by `horen-pow`. The first 63 post-genesis blocks use the network bootstrap key; from height 64 onward the key comes from the designated ancestor on the candidate branch. The RandomX adapter uses the pinned `randomx-rs` light-mode API. The profile specifies:
 - exact bytes hashed by RandomX for each block;
 - whether Genesis itself is RandomX-mined or a deterministic unmined anchor;
 - bootstrap-key derivation;
@@ -104,14 +100,14 @@ The local miner must use exactly the same canonical header bytes, key selection,
 
 ## 6. Difficulty and cumulative work
 
-The current Rust prototype has candidate single-algorithm LWMA values:
+The v0.1 code freezes these single-algorithm LWMA values:
 - target block interval: 120 seconds;
 - window: 60 intervals;
 - median-time-past window: 11;
 - solve-time clamp: 1 to 720 seconds;
 - future-time limit: 360 seconds.
 
-These are candidate values, not a ratified profile. Publish independent vectors for constant target, fast/slow blocks, solve-time clamps, timestamp regressions, MTP boundaries, integer rounding, target bounds, genesis-to-height-1 bootstrap, and competing branch histories.
+The values are now code constants. Deterministic independent vectors are still required for constant target, fast/slow blocks, solve-time clamps, timestamp regressions, MTP boundaries, integer rounding, target bounds, genesis-to-height-1 bootstrap, and competing branch histories.
 
 Cumulative work must use one exact integer formula derived from the accepted target. Every node must compute byte-identical work. Chain selection compares cumulative work, not height or peer claims.
 
@@ -123,7 +119,7 @@ Existing block-body code uses domain-separated BLAKE3 leaves:
 
 Internal nodes use HOREN_TX_NODE_V1 || left || right, duplicating the final node for odd levels. Empty bodies use HOREN_TX_EMPTY_V1.
 
-This is deterministic prototype logic, but the final root should also commit to leaf count (for example, a domain-separated root wrapper containing u64 leaf count and tree root). Count commitment removes structural ambiguity possible with duplicate-last conventions. Freeze the exact v2 algorithm with test vectors before using it as a consensus root.
+The implementation now uses V2 internal/empty domains and a `HOREN_TX_ROOT_V2` wrapper containing the u64 leaf count and tree root. This removes duplicate-last ambiguity between different leaf counts. A regression test covers the `[A,B,C]` versus `[A,B,C,C]` case.
 
 All leaf payloads must be exact canonical bytes, never JSON, display strings, or platform-native structures. Coinbase ordering must be fixed.
 
@@ -131,13 +127,13 @@ All leaf payloads must be exact canonical bytes, never JSON, display strings, or
 
 Current ChainState commitment sorts nullifiers and output commitments and hashes the complete lists plus total issuance. It is deterministic for the current prototype, but is a flat commitment, not an authenticated updateable state tree.
 
-Recommended target: a versioned, domain-separated Merkle state commitment over canonical key/value entries. Keys must be unique and canonically encoded; leaf and internal-node domains must be distinct; root must commit to tree version and entry count. Define empty-tree root, ordering, odd-node handling or sparse-tree defaults, and inclusion/non-inclusion proof semantics.
+The prototype now uses independent domain-separated Merkle sets for nullifiers and output commitments, sorted bytewise, with distinct leaf/node/empty/root domains and an explicit item count in each set root. The final state root binds both set roots and total issued units. Membership/non-membership proof APIs and a sparse authenticated key/value tree are not yet implemented.
 
 A sparse Merkle tree is preferable if HOREN needs efficient membership and non-membership proofs for nullifiers and output commitments. Do not call the current flat digest a Merkle State Root. Freeze the selected tree and update rules with cross-implementation vectors.
 
 ## 9. Shielded transaction verification boundary
 
-The current transaction envelope is bounded and canonical at the byte-encoding layer. It carries network ID, expiry height, fee, nullifiers, output commitments, and opaque proof bytes. Current state rejects duplicate nullifiers and duplicate output commitments.
+The current transaction envelope is bounded and canonical at the byte-encoding layer. It commits network, expiry, fee, nullifiers, output commitments and opaque proof bytes. It carries network ID, expiry height, fee, nullifiers, output commitments, and opaque proof bytes. Current state rejects duplicate nullifiers and duplicate output commitments.
 
 The repository also has a pinned Orchard/Ironwood verification adapter. That adapter is not yet a complete HOREN transaction system:
 - HOREN-specific canonical transaction parsing and bundle decoding are not wired end-to-end;
@@ -181,9 +177,9 @@ Any future source reuse requires immutable commit pinning, exact file-level lice
 At this review:
 - cargo and rustc are not installed in the available execution environment;
 - Rust compilation, formatting, unit tests, RandomX native execution, multi-process node tests, and fuzzing cannot be truthfully reported as passing;
-- no network constants have been frozen into a production chain profile;
+- v0.1 monetary, difficulty and RandomX profile constants are now frozen in code, but no network-specific network ID, magic, timestamp, bootstrap key, founder recipient commitment or public Genesis ID has been generated;
 - no founder secret or recipient commitment exists in the repository (and none should be generated there);
-- no exact production Genesis ID can yet be stated;
+- no production Genesis ID can yet be stated because network-specific public inputs and the founder wallet commitment have not been generated;
 - existing code is a prototype foundation, not a public-testnet-ready consensus implementation.
 
 **Activation gate:** do not publish a production Genesis ID, mine public rewards, or invite external users until the profile is ratified, the genesis builder and full validation path are implemented, deterministic vectors pass on at least two independent implementations/platforms, production proof verifiers are wired fail-closed, and multi-node reorg/restart tests pass.
