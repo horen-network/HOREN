@@ -10,7 +10,7 @@ HOREN is an experimental cryptocurrency and peer-to-peer network project. Its go
 
 ### Privacy by Default
 
-Privacy is intended to be the normal transaction path, not an optional wallet setting. The design must consider sender and recipient privacy, amount confidentiality, transaction-graph leakage, wallet scanning, and network metadata. The production cryptographic construction remains unimplemented and requires independent review.
+Privacy is intended to be the normal transaction path, not an optional wallet setting. The Rust prototype now pins the Orchard Ironwood V3 circuit and canonical v6 bundle codec, generates and verifies real shielded proofs, binds authorization to HOREN network/Genesis/height context, checks value balance, tracks nullifiers, decrypts wallet outputs, and maintains the Orchard note commitment frontier and witnesses. This is an experimental integration, not an audited wallet or production-ready privacy network.
 
 ### Self-Defending Money
 
@@ -32,11 +32,11 @@ The approved direction is a voluntary monthly redistribution of existing HOREN t
 
 ## Current engineering status
 
-The experimental Rust workspace includes RandomX verification primitives, a candidate LWMA difficulty function, cumulative-work arithmetic, redb-backed persistence with atomic branch state transitions and genesis initialization primitives, contextual block validation, and bounded P2P frame/handshake and payload codecs. The node crate now contains a persistent peer identity, an experimental libp2p runtime, and a request/response path that can request headers and serve already-stored canonical headers/blocks.
+The Rust workspace now includes a proof-verified Genesis v2 builder, frozen hard-cap monetary constants, branch-aware RandomX validation and local mining, deterministic transaction commitments, and a branch-local Orchard note commitment tree. The shielded adapter uses the pinned Orchard Ironwood V3 circuit with canonical v6 bundle serialization, real proof generation and verification, HOREN-specific sighashes, value-conservation checks, note decryption, nullifier derivation, and membership-witness construction. The protocol state persists ordered note commitments and a canonical frontier, checks transaction anchors against the parent block's Orchard root, and updates that tree in canonical block order.
 
-This is not yet a complete validating node: incoming headers and blocks are not accepted into chain state, and full download scheduling, block-body validation, reorganization-aware synchronization, mempool, operational RPC, and end-to-end multi-node testing remain incomplete. The Rust workspace has not yet been verified by a working Rust toolchain in the current development environment.
+The node runtime now validates remote headers with branch-derived RandomX keys, requests corresponding block bodies, performs full consensus and shielded coinbase validation, stores accepted blocks, and activates higher-work branches through the existing atomic chain store. It includes a full canonical-chain verification command. A local testnet generator creates two independent loopback node configurations, real Orchard Genesis/miner coinbase proofs, and a first RandomX-mined block; a launch script starts both nodes, waits for synchronization, then runs full chain verification.
 
-The deterministic Genesis v2 descriptor/builder, hard-cap monetary profile, branch-aware RandomX key schedule, bounded local nonce miner, transaction count-committing Merkle root, state Merkle-set root, and branch-derived block acceptance/storage path now have prototype implementations and authored tests. Production Orchard transaction parsing/proof generation, wallet and note scanner, authenticated note membership proofs, production node verifier wiring, anonymous credential system, PRP, and complete Self-Defending Money enforcement remain incomplete.
+This remains an experimental protocol implementation. The local testnet workflow and Rust tests have been authored but not executed in this environment because cargo/rustc are unavailable. No public testnet or production network has been launched. Wallet key derivation/recovery UX, long-term witness retention and note scanning over full P2P history, RPC/mempool, anonymous credentials, PRP, and complete Self-Defending Money enforcement remain unfinished.
 
 ## Monetary and PRP specification
 
@@ -65,7 +65,7 @@ See [Consensus Profile v0.1](docs/consensus/consensus-profile-v0.1-proposal.md) 
 | `rust/crates/horen-pow` | Pinned upstream RandomX verifier and delayed branch-relative key schedule |
 | `rust/crates/horen-storage` | Experimental persistent block index, atomic genesis initialization primitive, state journal, undo records, and work-based reorg |
 | `rust/crates/horen-network` | Bounded P2P codecs and experimental libp2p transport builder |
-| `rust/crates/horen-node` | Experimental node process, persistent peer identity, libp2p runtime, and partial request/response sync |
+| `rust/crates/horen-node` | Node process, persistent identity, validated block sync, local testnet generation, and canonical-chain verification |
 | `rust/` | Independent Rust workspace; not yet a full validating node |
 | `tools/horen_spec/`, `tests/horen_spec/` | Manifest validator and regression tests |
 
@@ -86,4 +86,4 @@ This repository contains third-party source components. Their original copyright
 
 ## Genesis construction status
 
-The current v0.1 Genesis implementation is described in [Consensus Profile v0.1](docs/consensus/consensus-profile-v0.1-proposal.md) and the deterministic vector at [genesis-v2.json](docs/consensus/vectors/v0.1/genesis-v2.json). Genesis v2 is a deterministic unmined anchor (nonce zero); RandomX mining begins at height one. The node configuration requires a 124-byte v2 descriptor. A production founder proof, network-specific public inputs, Rust build/test verification, and multi-node synchronization tests are still required before launch.
+Genesis v2 is a deterministic unmined anchor (nonce zero); RandomX mining begins at height one. Node configuration requires a 124-byte v2 descriptor, canonical header/body, and a cryptographically valid Orchard founder coinbase proof. The JSON file at [genesis-v2.json](docs/consensus/vectors/v0.1/genesis-v2.json) is only a serialization input fixture with a deliberately synthetic proof; it is not a valid Genesis vector or launch configuration.\n\nTo generate a disposable local-only two-node testnet with real Orchard proofs and one mined RandomX block, run:\n\n```bash\ncargo run --manifest-path rust/Cargo.toml -p horen-node -- --create-local-testnet --config ./horen-local-testnet.toml\nbash scripts/run-local-testnet.sh ./horen-local-testnet.toml\n```\n\nThe generator writes separate node configurations and a testnet-only founder key. Do not reuse that key or the generated network for production. The script starts both loopback nodes, waits for Node 2 to synchronize, stops them, and runs `--verify-chain` against Node 2. This workflow and its tests are implemented but have not yet been executed here because the current environment has no Rust toolchain.
