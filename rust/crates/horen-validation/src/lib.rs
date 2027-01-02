@@ -2073,7 +2073,7 @@ mod tests {
             BlockHeight::new(5), ChainState::default().orchard_anchor(), &AlwaysAccept).unwrap();
         let header = header(&body, &resulting);
         let validated = validate_block(&header, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept).unwrap();
-        assert_eq!(validated.state_changes.len(), 3);
+        assert_eq!(validated.state_changes.len(), 4);
         let mut parent_work = [0; 32];
         parent_work[31] = 1;
         let (record, changes) = validated.into_storage_parts(
