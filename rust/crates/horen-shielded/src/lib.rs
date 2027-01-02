@@ -9,6 +9,7 @@
 use blake3::Hasher;
 use horen_primitives::{Amount, BlockHeight, Hash32, NetworkId};
 use incrementalmerkletree::{frontier::Frontier, Hashable, Level, Position};
+use rand::Rng;
 use orchard::{
     bundle::{Authorization, Authorized, BatchError, BatchValidator, Bundle, BundleVersion, Flags, TxVersion},
     builder::{BuildError, Builder, BundleType, InProgress, Unproven, Unauthorized},
