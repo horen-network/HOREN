@@ -107,7 +107,7 @@ impl NodeConfig {
         }
         let founder_coinbase = body.coinbase()
             .context("genesis body must contain the founder coinbase")?
-            .clone();
+            .to_owned();
         if !body.transactions().is_empty() {
             bail!("genesis body cannot contain ordinary transactions");
         }
@@ -126,7 +126,7 @@ impl NodeConfig {
         let built_genesis = build_genesis_v2(&genesis, founder_coinbase, &proof_verifier)
             .map_err(|error| anyhow::anyhow!("Genesis v2 cryptographic validation failed: {error:?}"))?;
         if built_genesis.id != Hash32::new(genesis_hash)
-            || built_genesis.header.encode().as_slice() != header_bytes
+            || built_genesis.header.encode() != header_bytes
             || built_genesis.body.encode()
                 .map_err(|error| anyhow::anyhow!("cannot encode verified Genesis body: {error:?}"))? != body_bytes
         {
