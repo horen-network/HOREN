@@ -9,8 +9,11 @@
 use blake3::Hasher;
 use horen_primitives::{Amount, BlockHeight, Hash32, NetworkId};
 use orchard::{
-    bundle::{Authorized, BatchError, BatchValidator, Bundle, BundleVersion, Flags, TxVersion},
-    circuit::{OrchardCircuitVersion, VerifyingKey},
+    bundle::{Authorization, Authorized, BatchError, BatchValidator, Bundle, BundleVersion, Flags, TxVersion},
+    builder::{BuildError, Builder, BundleType},
+    circuit::{OrchardCircuitVersion, ProvingKey, VerifyingKey},
+    keys::SpendAuthorizingKey,
+    tree::Anchor,
     note::NoteVersion,
     value::NoteValue,
     ValuePool,
@@ -124,8 +127,8 @@ pub fn encode_ironwood_bundle(
 /// Canonical, signature-independent HOREN effect bytes derived from the typed
 /// Ironwood bundle. The bundle commitment binds all actions and value balance;
 /// the anchor is added explicitly because v6 carries it in authorizing data.
-pub fn canonical_bundle_effects(
-    bundle: &Bundle<Authorized, i64>,
+pub fn canonical_bundle_effects<T: Authorization<Anchor = Anchor>>(
+    bundle: &Bundle<T, i64>,
 ) -> Result<Vec<u8>, ShieldedVerifyError> {
     if bundle.bundle_version() != bundle_version() {
         return Err(ShieldedVerifyError::WrongBundleVersion);
@@ -174,6 +177,88 @@ pub fn coinbase_sighash(
     hasher.update(&(canonical_effects.len() as u64).to_le_bytes());
     hasher.update(canonical_effects);
     *hasher.finalize().as_bytes()
+}
+
+/// Construct a privacy-preserving transactional Ironwood builder with the
+/// protocol default two-action padding policy.
+pub fn new_ironwood_transaction_builder(anchor: Anchor) -> Result<Builder, BuildError> {
+    Builder::new(
+        BundleType::Transactional { bundle_required: true, pad_to_minimum: None },
+        bundle_version(),
+        Flags::ENABLED,
+        anchor,
+    )
+}
+
+/// Construct the output-only Ironwood builder used for miner and Genesis
+/// coinbase bundles. The caller must add at least one real output.
+pub fn new_ironwood_coinbase_builder(anchor: Anchor) -> Result<Builder, BuildError> {
+    Builder::new(BundleType::Coinbase, bundle_version(), coinbase_flags(), anchor)
+}
+
+/// Cached Ironwood V3 proving key. Circuit setup is expensive; construct once
+/// per wallet/miner process and reuse it.
+pub struct IronwoodProver {
+    proving_key: ProvingKey,
+}
+
+impl IronwoodProver {
+    pub fn new() -> Self {
+        Self { proving_key: ProvingKey::build(circuit_version()) }
+    }
+
+    /// Build a real proof, sign every action and the binding key with the
+    /// HOREN network-bound transaction sighash, then encode the canonical v6
+    /// Ironwood bundle. The builder must contain valid spends, witnesses and outputs.
+    pub fn prove_transaction<R: rand::Rng + rand::CryptoRng>(
+        &self,
+        builder: Builder,
+        network_id: NetworkId,
+        genesis_descriptor_commitment: Hash32,
+        expiry_height: BlockHeight,
+        signing_keys: &[SpendAuthorizingKey],
+        mut rng: R,
+    ) -> Result<Option<Vec<u8>>, ShieldedProverError> {
+        let Some((unproven, _metadata)) = builder
+            .build::<i64>(&mut rng)
+            .map_err(|error| ShieldedProverError::Build(error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        let effects = canonical_bundle_effects(&unproven)
+            .map_err(ShieldedProverError::Verification)?;
+        let sighash = transaction_sighash(
+            network_id,
+            genesis_descriptor_commitment,
+            expiry_height,
+            &effects,
+        );
+        let action_sighashes = vec![sighash; unproven.actions().len()];
+        let proved = unproven
+            .create_proof(&self.proving_key, &mut rng)
+            .map_err(|error| ShieldedProverError::Build(error.to_string()))?;
+        let authorized = proved
+            .apply_signatures_with_sighashes(
+                &mut rng,
+                &action_sighashes,
+                sighash,
+                signing_keys,
+            )
+            .map_err(|error| ShieldedProverError::Build(error.to_string()))?;
+        encode_ironwood_bundle(&authorized)
+            .map(Some)
+            .map_err(ShieldedProverError::Verification)
+    }
+}
+
+impl Default for IronwoodProver {
+    fn default() -> Self { Self::new() }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ShieldedProverError {
+    Build(String),
+    Verification(ShieldedVerifyError),
 }
 
 /// A long-lived verifier. Construct once and reuse the verifying key.
