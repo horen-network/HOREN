@@ -467,6 +467,14 @@ impl ChainState {
 
     pub const fn orchard_tree_size(&self) -> u64 { self.orchard_tree_size }
 
+    pub fn note_commitments(&self) -> &[Hash32] {
+        &self.note_commitments
+    }
+
+    pub fn note_position(&self, commitment: &Hash32) -> Option<u64> {
+        self.note_commitments.iter().position(|item| item == commitment).map(|index| index as u64)
+    }
+
     /// Rebuild the modeled consensus state from the canonical storage schema.
     /// Unknown keys and malformed values fail closed; absent issuance metadata
     /// is interpreted as zero for an empty genesis state.
