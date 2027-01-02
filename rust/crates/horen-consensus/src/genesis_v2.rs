@@ -11,7 +11,7 @@ use blake3::Hasher;
 use horen_primitives::{Hash32, NetworkId};
 use crate::{
     BlockHeader, BlockHeight, PowTarget, HOREN_MONETARY_PARAMETERS,
-    HEADER_ENCODED_LEN,
+    HEADER_ENCODED_LEN, HOREN_PROFILE_VERSION,
 };
 
 pub const GENESIS_DESCRIPTOR_V2_VERSION: u16 = 2;
@@ -95,12 +95,16 @@ impl GenesisDescriptorV2 {
         if version != GENESIS_DESCRIPTOR_V2_VERSION {
             return Err(GenesisDescriptorV2Error::UnsupportedVersion);
         }
+        let profile_version = u16::from_le_bytes(bytes[2..4].try_into().unwrap());
+        if profile_version != HOREN_PROFILE_VERSION {
+            return Err(GenesisDescriptorV2Error::UnsupportedProfileVersion);
+        }
         let descriptor = Self {
-            network_id: NetworkId::new(bytes[2..18].try_into().unwrap()),
-            timestamp: u64::from_le_bytes(bytes[18..26].try_into().unwrap()),
-            initial_target: PowTarget::new(bytes[26..58].try_into().unwrap()),
-            randomx_bootstrap_key: bytes[58..90].try_into().unwrap(),
-            founder_recipient_commitment: Hash32::new(bytes[90..122].try_into().unwrap()),
+            network_id: NetworkId::new(bytes[4..20].try_into().unwrap()),
+            timestamp: u64::from_le_bytes(bytes[20..28].try_into().unwrap()),
+            initial_target: PowTarget::new(bytes[28..60].try_into().unwrap()),
+            randomx_bootstrap_key: bytes[60..92].try_into().unwrap(),
+            founder_recipient_commitment: Hash32::new(bytes[92..124].try_into().unwrap()),
         };
         descriptor.validate()?;
         Ok(descriptor)
@@ -180,6 +184,7 @@ pub enum GenesisDescriptorV2Error {
     Truncated,
     TrailingBytes,
     UnsupportedVersion,
+    UnsupportedProfileVersion,
     ZeroNetworkId,
     ZeroInitialTarget,
     ZeroBootstrapKey,
@@ -268,7 +273,7 @@ mod tests {
     fn descriptor_rejects_trailing_truncated_and_unsupported_bytes() {
         let (descriptor, _, _, _, _) = fixture();
         let bytes = descriptor.encode().unwrap();
-        assert_eq!(GenesisDescriptorV2::decode(&bytes[..121]), Err(GenesisDescriptorV2Error::Truncated));
+        assert_eq!(GenesisDescriptorV2::decode(&bytes[..123]), Err(GenesisDescriptorV2Error::Truncated));
         let mut trailing = bytes.to_vec();
         trailing.push(0);
         assert_eq!(GenesisDescriptorV2::decode(&trailing), Err(GenesisDescriptorV2Error::TrailingBytes));
