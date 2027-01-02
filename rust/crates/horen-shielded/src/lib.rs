@@ -399,7 +399,7 @@ pub fn new_ironwood_coinbase_builder(anchor: Anchor) -> Result<Builder, BuildErr
 
 /// Prepare a local-testnet miner coinbase output for an existing local-only
 /// testnet spending key. The same key may be used for founder and miner notes.
-pub fn prepare_local_testnet_coinbase_for_secret<R: rand::Rng>(
+pub fn prepare_local_testnet_coinbase_for_secret<R: rand::Rng + rand::CryptoRng>(
     prover: &IronwoodProver,
     secret_key: [u8; 32],
     amount: Amount,
