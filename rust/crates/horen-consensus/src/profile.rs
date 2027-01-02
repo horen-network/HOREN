@@ -100,8 +100,8 @@ mod tests {
         let p = HOREN_MONETARY_PARAMETERS;
         let before_final_block = Amount::from_units(MAXIMUM_SUPPLY.units() - 436_800);
         assert_eq!(
-            p.block_subsidy_from_total_issued(BlockHeight::new(MINING_ISSUANCE_TERMINAL_HEIGHT), almost_full),
-            Ok(Amount::from_units(1))
+            p.block_subsidy_from_total_issued(BlockHeight::new(MINING_ISSUANCE_TERMINAL_HEIGHT), before_final_block),
+            Ok(Amount::from_units(436_800))
         );
         assert_eq!(
             p.block_subsidy_from_total_issued(BlockHeight::new(MINING_ISSUANCE_TERMINAL_HEIGHT + 1), MAXIMUM_SUPPLY),
