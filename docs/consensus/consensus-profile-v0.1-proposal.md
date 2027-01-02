@@ -50,7 +50,7 @@ The v0.1 block header is fixed at 170 bytes:
 8. target: 32 bytes, unsigned big-endian
 9. nonce: 8 bytes, little-endian
 
-The decoder rejects truncation, trailing bytes, and unsupported versions. The decoder rejects truncation, trailing bytes and unsupported versions. The body v2 encoding is: version u16 LE, coinbase length u32 LE, optional canonical coinbase bytes, transaction count u32 LE, then each canonical transaction as length u32 LE plus bytes. Coinbase is always the first leaf; block bodies are bounded to 4 MiB.
+The decoder rejects truncation, trailing bytes, and unsupported versions. The body v2 encoding is: version u16 LE, coinbase length u32 LE, optional canonical coinbase bytes, transaction count u32 LE, then each canonical transaction as length u32 LE plus bytes. Coinbase is always the first leaf; block bodies are bounded to 4 MiB.
 
 The legacy `GenesisDescriptor` v1 still contains vesting fields and remains only for compatibility/fixtures. The node configuration now requires `GenesisDescriptorV2`, a 124-byte fixed-width descriptor that binds the v0.1 profile version and has no vesting or caller-supplied founder amount. Do not reinterpret v1 bytes in place.
 
@@ -123,41 +123,38 @@ The implementation now uses V2 internal/empty domains and a `HOREN_TX_ROOT_V2` w
 
 All leaf payloads must be exact canonical bytes, never JSON, display strings, or platform-native structures. Coinbase ordering must be fixed.
 
-## 8. State Root v4
+## 8. State Root v5 and Orchard note tree
 
-The v4 state commitment sorts nullifiers and output commitments independently and commits each set using a domain-separated Merkle tree.
+The v5 state commitment sorts nullifiers and output commitments independently and commits each set using a count-committing domain-separated Merkle tree. It additionally commits the Orchard note commitment tree root, its leaf count, and the 16-byte little-endian total-issued amount.
 
-The v4 state root binds both count-committing set roots and the 16-byte little-endian total-issued amount. Membership/non-membership proof APIs and a sparse authenticated key/value tree are not yet implemented.
+The branch-local state stores ordered Orchard note commitments and a canonical compact incremental frontier. On database recovery, the node reconstructs the frontier from the ordered leaves and rejects any mismatch. Each shielded transaction must use the exact Orchard anchor of its parent block. Transactions in a block all prove against that same parent anchor; coinbase outputs are appended first, followed by transaction outputs in canonical body order. This prevents a transaction from spending an output created in the same block.
 
-The implemented structure is a deterministic Merkle-set commitment, not yet a full sparse key/value state tree. Do not claim efficient standalone membership or non-membership proofs until those APIs and vectors exist.
+The adapter can construct a membership witness from the ordered note commitments. A complete wallet still needs persistent note discovery, ownership tracking, witness refresh across reorgs, and secure note/key storage. The state commitment is not a general sparse key/value tree and does not provide generic proofs for arbitrary state keys.
 
-## 9. Shielded transaction verification boundary
+## 9. Shielded transaction integration
 
-The current transaction envelope is bounded and canonical at the byte-encoding layer. It commits network ID, expiry height, fee, nullifiers, output commitments, and opaque proof bytes. Current state rejects duplicate nullifiers and duplicate output commitments.
+The HOREN transaction envelope is bounded and canonical. Its proof field contains one canonical Ironwood V3 bundle encoded using the Zcash v6 bundle component grammar. The exact dependency versions are pinned in Cargo manifests: Orchard 0.17.0, zcash_primitives 0.32.1, zcash_protocol 0.12.1, and incrementalmerkletree 0.9.2.
 
-The repository also has a pinned Orchard/Ironwood verification adapter. That adapter is not yet a complete HOREN transaction system:
-- HOREN-specific canonical transaction parsing and bundle decoding are not wired end-to-end;
-- ProofVerifier and CoinbaseProofVerifier traits are not backed by a demonstrated production node implementation;
-- proof generation, wallet note construction/scanning, value-conservation integration, and complete sighash coverage remain to be integrated and tested;
-- consensus must specify the accepted Orchard bundle/circuit version and upgrade policy.
+The integrated verifier:
+- decodes the canonical Ironwood V3 bundle and rejects trailing or oversized data;
+- checks that the bundle's ordered nullifier and output-commitment lists exactly match the HOREN envelope;
+- requires bundle value balance to equal the public HOREN fee;
+- checks the Orchard anchor against the parent-block note-tree root;
+- verifies Orchard authorization, proof and binding signatures using the HOREN-specific sighash;
+- binds network ID, Genesis descriptor commitment, expiry height and canonical bundle effects;
+- verifies coinbase bundles as output-only bundles, with an empty-tree anchor and value balance exactly equal to the negative consensus claim.
 
-Never ship an AcceptAll verifier or permissive fallback. Existing AcceptAll test doubles are test fixtures only and must never be used by the node runtime.
+The shielded adapter now exposes real proof construction, coinbase proof construction, output trial decryption, note nullifier derivation, canonical Orchard frontier updates, and note membership-witness construction. The node configuration and runtime use the fail-closed Ironwood consensus verifier; synthetic test fixtures are not accepted as production proofs.
 
-A production shielded transaction must prove authorization, value conservation, output validity, and binding to network ID, genesis ID, expiry, fees, and all transaction effects. Nullifiers must be checked against candidate branch state and inserted atomically only after every validation stage succeeds.
+The remaining wallet work includes a hardened seed/key hierarchy, mnemonic recovery, long-term note scanning over full chain history, persistent witness refresh/reorg handling, transaction selection, fee policy and user-facing wallet integration. The Orchard integration is not independently audited and does not imply HOREN's entire privacy threat model is solved. Never ship an AcceptAll verifier or permissive fallback.
 
 ## 10. Block acceptance, reorg, and sync
 
-The validation crate already contains branch-local validation helpers and storage activation paths. The node runtime has request/response transport and can serve canonical headers/blocks, but received responses are not yet shown to be scheduled, fully validated, inserted, and reorg-activated by the running node.
+The node runtime now requests bounded header batches, validates each candidate header against its actual parent branch and RandomX key ancestry, requests the corresponding block body, and performs full block validation before insertion. It verifies the transaction root, every shielded transaction, coinbase proof, subsidy, note-tree anchor, state root and cumulative-work transition. Validated blocks are stored with state deltas and undo data; the existing chain store activates only a strictly greater-work branch. The runtime can continue a multi-page header download using the last downloaded block hash.
 
-Required node integration:
-1. Maintain bounded candidate-header records and ancestry metadata.
-2. Validate headers against actual candidate parent branch, including timestamp, target, RandomX key ancestry, PoW, and cumulative work.
-3. Schedule bounded body downloads with peer scoring, timeouts, retries, and per-peer limits.
-4. Validate body, transaction root, every shielded proof, nullifiers, coinbase proof, subsidy, state root, and branch-local resulting state.
-5. Persist block, delta, undo data, and candidate metadata atomically.
-6. Activate best-work chain and roll state forward/backward atomically.
-7. Recover candidate and active-chain metadata after restart.
-8. Test multiple local node processes with divergent branches, invalid peers, dropped connections, restarts, and deterministic final state.
+A local testnet generator creates two independent loopback node configurations with the same proof-verified Genesis, a real shielded founder coinbase, and one RandomX-mined block on node 1. The launch script starts both processes, waits for node 2 to receive and validate the block, stops them, and runs full canonical-chain verification.
+
+Remaining network hardening includes peer scoring, explicit request timeout/retry policy, bounded orphan/candidate metadata beyond the existing chain store, invalid-peer penalties, network partition tests, and multi-node competing-branch/restart fault injection. The local testnet generator and script are implemented but have not been executed because the available environment has no Rust toolchain.
 
 ## 11. Research and provenance reviewed
 
@@ -176,11 +173,11 @@ Any future source reuse requires immutable commit pinning, exact file-level lice
 
 At this review:
 - cargo and rustc are not installed in the available execution environment;
-- Rust compilation, formatting, unit tests, RandomX native execution, multi-process node tests, and fuzzing cannot be truthfully reported as passing;
-- v0.1 monetary, difficulty and RandomX profile constants are now frozen in code, but no network-specific network ID, magic, timestamp, bootstrap key, founder recipient commitment or public Genesis ID has been generated;
-- no founder secret or recipient commitment exists in the repository (and none should be generated there);
-- no production Genesis ID can yet be stated because network-specific public inputs and the founder wallet commitment have not been generated;
-- existing code is a prototype foundation, not a public-testnet-ready consensus implementation.
+- Rust compilation, formatting, unit tests, RandomX native execution, the real Orchard proof round-trip test, and multi-process node tests cannot be truthfully reported as passing;
+- the local testnet generator creates a disposable network and founder key only when executed on the user's own machine; no production founder key or production Genesis ID has been generated or committed;
+- the checked-in JSON Genesis fixture deliberately contains a synthetic proof and is not accepted by node configuration;
+- the local testnet launch and full-chain verification workflow is implemented but not yet executed;
+- the implementation remains experimental and is not a public-testnet-ready or audited consensus release.
 
 **Activation gate:** do not publish a production Genesis ID, mine public rewards, or invite external users until the v0.1 profile and genesis inputs are independently reviewed, the founder coinbase proof and wallet path are production-ready, node runtime sync/validation is wired end-to-end, deterministic vectors pass on at least two independent implementations/platforms, production proof verifiers are wired fail-closed, and multi-node reorg/restart tests pass.
 
