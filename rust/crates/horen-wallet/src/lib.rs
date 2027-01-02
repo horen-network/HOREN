@@ -427,10 +427,12 @@ impl Wallet {
         let mut builder = new_ironwood_transaction_builder_at(anchor)
             .map_err(|_| WalletTransactionError::ProofConstructionFailed)?;
         let mut nullifiers = Vec::with_capacity(selected.len());
+        let mut signing_keys = Vec::with_capacity(selected.len());
         for (position, note) in selected {
             let witness = tracker.witness(position)
                 .map_err(|_| WalletTransactionError::ProofConstructionFailed)?;
             nullifiers.push(derive_note_nullifier(&note, &self.full_viewing_key));
+            signing_keys.push(SpendAuthorizingKey::from(&self.spending_key));
             builder.add_spend(self.full_viewing_key.clone(), note, witness)
                 .map_err(|_| WalletTransactionError::ProofConstructionFailed)?;
         }
@@ -450,13 +452,12 @@ impl Wallet {
                 .map_err(|_| WalletTransactionError::ProofConstructionFailed)?;
         }
 
-        let spend_authorizing_key = SpendAuthorizingKey::from(&self.spending_key);
         let proof = prover.prove_transaction(
             builder,
             network_id,
             genesis_descriptor_commitment,
             BlockHeight::new(expiry_height),
-            &[spend_authorizing_key],
+            &signing_keys,
             &mut rng,
         ).map_err(|_| WalletTransactionError::ProofConstructionFailed)?
             .ok_or(WalletTransactionError::ProofConstructionFailed)?;
