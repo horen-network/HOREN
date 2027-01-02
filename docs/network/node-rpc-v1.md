@@ -1,6 +1,6 @@
 # HOREN node RPC v1
 
-The node starts an HTTP API on `127.0.0.1:30332` by default.
+Before starting P2P, the node streams a storage-integrity audit over every block, delta and undo record, checks canonical ancestry/metadata, replays canonical state deltas and compares the result with the materialized state table. An inconsistent database causes startup to fail closed; this detects corruption but does not automatically repair it.\n\nThe node starts an HTTP API on `127.0.0.1:30332` by default.
 
 Environment:
 - `HOREN_RPC_BIND`: optional socket address override.
