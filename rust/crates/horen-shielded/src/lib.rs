@@ -329,6 +329,15 @@ pub fn testnet_full_viewing_key(secret_key: [u8; 32]) -> Option<FullViewingKey> 
         .map(|spending_key| (&spending_key).into())
 }
 
+pub fn testnet_spend_authorizing_key(secret_key: [u8; 32]) -> Option<SpendAuthorizingKey> {
+    Option::<SpendingKey>::from(SpendingKey::from_bytes(secret_key))
+        .map(|spending_key| SpendAuthorizingKey::from(&spending_key))
+}
+
+pub fn testnet_incoming_viewing_key(secret_key: [u8; 32]) -> Option<IncomingViewingKey> {
+    testnet_full_viewing_key(secret_key).map(|fvk| fvk.to_ivk(Scope::External))
+}
+
 pub fn bundle_public_effects(
     bundle: &Bundle<Authorized, i64>,
 ) -> (Vec<Hash32>, Vec<Hash32>) {
@@ -370,6 +379,14 @@ pub fn new_ironwood_transaction_builder(anchor: Anchor) -> Result<Builder, Build
         Flags::ENABLED,
         anchor,
     )
+}
+
+/// Construct a transactional builder at a canonical HOREN Orchard anchor.
+pub fn new_ironwood_transaction_builder_at(anchor: Hash32) -> Result<Builder, ShieldedProverError> {
+    let orchard_anchor = Option::<Anchor>::from(Anchor::from_bytes(*anchor.as_bytes()))
+        .ok_or(ShieldedProverError::InvalidAnchor)?;
+    new_ironwood_transaction_builder(orchard_anchor)
+        .map_err(|error| ShieldedProverError::Build(format!("{error:?}")))
 }
 
 /// Construct the output-only Ironwood builder used for miner and Genesis
@@ -585,6 +602,7 @@ pub enum ShieldedProverError {
     Build(String),
     Verification(ShieldedVerifyError),
     InvalidCoinbaseBuilder,
+    InvalidAnchor,
 }
 
 /// A long-lived verifier. Construct once and reuse the verifying key.
