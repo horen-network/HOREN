@@ -45,9 +45,10 @@ pub fn append_orchard_commitments(
         let leaf = Option::<orchard::tree::MerkleHashOrchard>::from(
             orchard::tree::MerkleHashOrchard::from_bytes(commitment.as_bytes()),
         ).ok_or(OrchardTreeError::InvalidCommitment)?;
-        if !frontier.append(leaf) {
+        if frontier.tree_size() >= (1u64 << ORCHARD_TREE_DEPTH) {
             return Err(OrchardTreeError::TreeFull);
         }
+        frontier.append(leaf);
     }
     Ok(encode_orchard_frontier(&frontier))
 }
