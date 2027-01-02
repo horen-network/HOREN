@@ -72,7 +72,7 @@ Architecture research (no source copied):
 - **Bitcoin Core** — reviewed block sync, chainwork and reorganization architecture. https://github.com/bitcoin/bitcoin
 - **rust-libp2p 0.57.1** — MIT. Used as a released dependency for authenticated transport, peer identity, stream multiplexing and request/response networking. https://github.com/libp2p/rust-libp2p
 
-The Orchard and librustzcash projects explicitly warn that their components remain under active development; their use does not make HOREN independently audited or production safe. The exact crate versions above are pinned in Cargo manifests. A full transitive SBOM and lockfile review must be generated once a Rust toolchain is available.
+The Orchard and librustzcash projects explicitly warn that their components remain under active development; their use does not make HOREN independently audited or production safe. HOREN has no runtime dependency on a Zcash node, API, server, or external network, but the current shielded proof circuit and v6 bundle codec are build-time dependencies on the pinned Orchard/Zcash Rust crates. Eliminating that source dependency would require a separately audited HOREN-maintained fork or an independently specified proof system; this has not been done and must not be claimed. The exact direct crate versions above are pinned in Cargo manifests. A full transitive SBOM and Cargo.lock review must be generated once a Rust toolchain is available.
 
 ## Node runtime integration (2027-01-02)
 
