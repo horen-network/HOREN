@@ -220,6 +220,34 @@ mod tests {
         assert!(config.validate().is_err());
     }
 
+    fn vector_config() -> NodeConfig {
+        NodeConfig {
+            network_id: "01010101010101010101010101010101".to_owned(),
+            magic: "484f524e".to_owned(),
+            genesis_hash: "d91e8f1f3949cd718d83e3ed9749965a043dae522a3e43b4d6762e3607a89a12".to_owned(),
+            genesis_descriptor: "020001000101010101010101010101010101010100d2496b00000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff04040404040404040404040404040404040404040404040404040404040404040505050505050505050505050505050505050505050505050505050505050505".to_owned(),
+            genesis_header: "0100010101010101010101010101010101010000000000000000000000000000000000000000000000000000000000000000000000000000000000d2496b00000000433f3197306da7365c83dc1d2d97f70cf74ca543b9992b1a1ec2723e859fc7ff4d966b87970c6a042b25400a26aaa19f1b597a255f83873744ae6415b7cd6256ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0000000000000000".to_owned(),
+            genesis_body: "020044000000010001010101010101010101010101010101000000000000000001000400000005050505050505050505050505050505050505050505050505050505050505050102030400000000".to_owned(),
+            protocol_version: 1,
+            data_dir: PathBuf::from("./node-data"),
+            listen_on: default_listeners(),
+            bootstrap_peers: vec![],
+        }
+    }
+
+    #[test]
+    fn config_accepts_matching_deterministic_genesis_vector() {
+        let config = vector_config();
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn config_rejects_genesis_hash_not_bound_to_descriptor_header_and_body() {
+        let mut config = vector_config();
+        config.genesis_hash = "00".repeat(32);
+        assert!(config.validate().is_err());
+    }
+
     #[test]
     fn config_requires_exact_network_field_widths() {
         assert!(parse_hex::<16>("network_id", "01").is_err());
