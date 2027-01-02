@@ -15,6 +15,9 @@ pub const MAXIMUM_SUPPLY_HOREN: u128 = 21_000_000;
 pub const FOUNDER_ALLOCATION_BASIS_POINTS: u16 = 1_000;
 pub const INITIAL_MINER_SUBSIDY_HOREN: u128 = 9;
 pub const HALVING_INTERVAL_BLOCKS: u64 = 1_051_200;
+pub const RANDOMX_KEY_EPOCH_BLOCKS: u64 = 2_048;
+pub const RANDOMX_KEY_DELAY_BLOCKS: u64 = 64;
+pub const MINING_ISSUANCE_TERMINAL_HEIGHT: u64 = 10_334_401;
 
 pub const MAXIMUM_SUPPLY: Amount =
     Amount::from_units(MAXIMUM_SUPPLY_HOREN * ATOMIC_UNITS_PER_HOREN);
@@ -97,11 +100,11 @@ mod tests {
         let p = HOREN_MONETARY_PARAMETERS;
         let almost_full = Amount::from_units(MAXIMUM_SUPPLY.units() - 1);
         assert_eq!(
-            p.block_subsidy_from_total_issued(BlockHeight::new(10_334_401), almost_full),
+            p.block_subsidy_from_total_issued(BlockHeight::new(MINING_ISSUANCE_TERMINAL_HEIGHT), almost_full),
             Ok(Amount::from_units(1))
         );
         assert_eq!(
-            p.block_subsidy_from_total_issued(BlockHeight::new(10_334_402), MAXIMUM_SUPPLY),
+            p.block_subsidy_from_total_issued(BlockHeight::new(MINING_ISSUANCE_TERMINAL_HEIGHT + 1), MAXIMUM_SUPPLY),
             Ok(Amount::from_units(0))
         );
     }
