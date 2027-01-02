@@ -134,6 +134,15 @@ impl BlockHeader {
         self.state_root
     }
 
+    pub const fn nonce(&self) -> u64 {
+        self.nonce
+    }
+
+    /// Return the same canonical header with a different mining nonce.
+    pub const fn with_nonce(self, nonce: u64) -> Self {
+        Self { nonce, ..self }
+    }
+
     /// Fixed 170-byte v1 encoding. Integer fields are little-endian;
     /// target and digest byte strings are compared as unsigned big-endian.
     pub fn encode(&self) -> [u8; HEADER_ENCODED_LEN] {
