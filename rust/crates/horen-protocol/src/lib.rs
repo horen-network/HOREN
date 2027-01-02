@@ -638,7 +638,8 @@ impl ChainState {
 
     /// Export the modeled state using reserved, deterministic storage keys.
     /// Prefixes: 0x01 = spent nullifier, 0x02 = output commitment,
-    /// 0x04 = branch cumulative issuance. Transaction fees are block-local
+    /// 0x03 = ordered Orchard leaf, 0x04 = branch cumulative issuance,
+    /// 0x05 = canonical Orchard frontier. Transaction fees are block-local
     /// accounting and are never accumulated in consensus state.
     /// This is an internal prototype schema.
     pub fn storage_entries(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
