@@ -210,6 +210,44 @@ impl IronwoodProver {
     /// Build a real proof, sign every action and the binding key with the
     /// HOREN network-bound transaction sighash, then encode the canonical v6
     /// Ironwood bundle. The builder must contain valid spends, witnesses and outputs.
+    /// Generate and authorize an output-only miner or Genesis coinbase bundle.
+    /// The caller must pass the exact consensus claim and block height.
+    pub fn prove_coinbase<R: rand::Rng + rand::CryptoRng>(
+        &self,
+        builder: Builder,
+        network_id: NetworkId,
+        genesis_descriptor_commitment: Hash32,
+        height: BlockHeight,
+        expected_claim: Amount,
+        mut rng: R,
+    ) -> Result<Option<Vec<u8>>, ShieldedProverError> {
+        let Some((unproven, _metadata)) = builder
+            .build::<i64>(&mut rng)
+            .map_err(|error| ShieldedProverError::Build(error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        let effects = canonical_bundle_effects(&unproven)
+            .map_err(ShieldedProverError::Verification)?;
+        let sighash = coinbase_sighash(
+            network_id,
+            genesis_descriptor_commitment,
+            height,
+            expected_claim,
+            &effects,
+        );
+        let action_sighashes = vec![sighash; unproven.actions().len()];
+        let proved = unproven
+            .create_proof(&self.proving_key, &mut rng)
+            .map_err(|error| ShieldedProverError::Build(error.to_string()))?;
+        let authorized = proved
+            .apply_signatures_with_sighashes(&mut rng, &action_sighashes, sighash, &[])
+            .map_err(|error| ShieldedProverError::Build(error.to_string()))?;
+        encode_ironwood_bundle(&authorized)
+            .map(Some)
+            .map_err(ShieldedProverError::Verification)
+    }
+
     pub fn prove_transaction<R: rand::Rng + rand::CryptoRng>(
         &self,
         builder: Builder,
@@ -422,6 +460,13 @@ pub enum ShieldedVerifyError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ironwood_bundle_decoder_fails_closed_on_empty_and_noncanonical_bytes() {
+        assert_eq!(decode_ironwood_bundle(&[]), Err(ShieldedVerifyError::InvalidBundleLength));
+        assert!(decode_ironwood_bundle(&[0u8; 64]).is_err());
+        assert_eq!(MAX_IRONWOOD_BUNDLE_BYTES, 1_000_000);
+    }
 
     #[test]
     fn only_ironwood_v3_is_selected_for_horen() {
