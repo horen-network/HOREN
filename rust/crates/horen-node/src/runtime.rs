@@ -382,6 +382,19 @@ pub fn verify_chain(config: NodeConfig) -> Result<()> {
     {
         bail!("stored Genesis record differs from the proof-verified configured Genesis");
     }
+    let genesis_body = BlockBody::decode(&stored_genesis.body)
+        .map_err(|error| anyhow::anyhow!("stored Genesis body is invalid: {error:?}"))?;
+    let founder_coinbase = genesis_body.coinbase()
+        .context("stored Genesis body has no founder coinbase")?
+        .to_owned();
+    let expected_genesis = build_genesis_v2(&genesis, founder_coinbase, &verifier)
+        .map_err(|error| anyhow::anyhow!("stored Genesis proof verification failed: {error:?}"))?;
+    let stored_genesis_state = ChainState::from_storage_entries(
+        store.state_entries_at(stored_genesis_hash)?,
+    ).map_err(|error| anyhow::anyhow!("stored Genesis state is invalid: {error:?}"))?;
+    if stored_genesis_state != expected_genesis.state {
+        bail!("stored Genesis state differs from the proof-verified Genesis state");
+    }
 
     let adjusted_now = unix_time_seconds()?;
     let mut engines = HashMap::<[u8; 32], RandomXEngine>::new();
