@@ -176,6 +176,14 @@ impl Wallet {
         mnemonics: &[&str],
         bip39_passphrase: &str,
     ) -> Result<Self, WalletError> {
+        Self::restore_from_recovery_shares_for_account(mnemonics, bip39_passphrase, DEFAULT_ACCOUNT)
+    }
+
+    pub fn restore_from_recovery_shares_for_account(
+        mnemonics: &[&str],
+        bip39_passphrase: &str,
+        account: u32,
+    ) -> Result<Self, WalletError> {
         if mnemonics.len() != 2 {
             return Err(WalletError::InvalidSlip39Shares);
         }
@@ -214,7 +222,7 @@ impl Wallet {
             &mnemonic,
             bip39_passphrase,
             PROVISIONAL_TESTNET_COIN_TYPE,
-            DEFAULT_ACCOUNT,
+            account,
         )
     }
 
@@ -1031,6 +1039,15 @@ mod tests {
         ).unwrap();
         assert_eq!(restored_a.fingerprint(), wallet.fingerprint());
         assert_eq!(restored_b.fingerprint(), wallet.fingerprint());
+        let account_one = Wallet::restore_account(
+            &mnemonic.words().collect::<Vec<_>>().join(" "),
+            "wallet-passphrase",
+            1,
+        ).unwrap();
+        let recovered_account_one = Wallet::restore_from_recovery_shares_for_account(
+            &[&shares[0], &shares[1]], "wallet-passphrase", 1,
+        ).unwrap();
+        assert_eq!(recovered_account_one.fingerprint(), account_one.fingerprint());
         assert_eq!(
             Wallet::restore_from_recovery_shares(&[&shares[0]], "wallet-passphrase").err(),
             Some(WalletError::InvalidSlip39Shares)
