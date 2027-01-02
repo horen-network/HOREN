@@ -25,10 +25,10 @@
 target/
 
 # Local HOREN node configuration and private peer identity.
-/horen.toml
-/horen-data/
-/peer_identity.pb
-/peer_identity.pb.tmp-*
+horen.toml
+horen-data/
+peer_identity.pb
+peer_identity.pb.tmp-*
 
 /guix-build-*
 
