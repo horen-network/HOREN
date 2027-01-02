@@ -34,6 +34,29 @@ use std::{
 };
 use tracing::{debug, info, warn};
 
+fn bootstrap_netgroup(address: &Multiaddr) -> Option<String> {
+    let components: Vec<&str> = address.to_string().split('/').collect();
+    for pair in components.windows(2) {
+        match pair[0] {
+            "ip4" => {
+                let ip: std::net::Ipv4Addr = pair[1].parse().ok()?;
+                let octets = ip.octets();
+                return Some(format!("v4:{:03}.{:03}", octets[0], octets[1]));
+            }
+            "ip6" => {
+                let ip: std::net::Ipv6Addr = pair[1].parse().ok()?;
+                let octets = ip.octets();
+                return Some(format!("v6:{:02x}{:02x}:{:02x}{:02x}", octets[0], octets[1], octets[2], octets[3]));
+            }
+            "dns" | "dns4" | "dns6" => {
+                return Some(format!("dns:{}", pair[1].to_ascii_lowercase()));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 pub async fn run(config: NodeConfig) -> Result<()> {
     let network: NetworkConfig = config.validate()?;
     let descriptor_bytes = hex::decode(&config.genesis_descriptor)
@@ -68,16 +91,26 @@ pub async fn run(config: NodeConfig) -> Result<()> {
     let mut bootstrap_retry = HashMap::<String, (u32, Instant)>::new();
     let mut connected_bootstrap = HashSet::<String>::new();
     let mut peer_addresses = HashMap::<PeerId, String>::new();
+    let mut selected_netgroups = HashSet::new();
     for raw in &config.bootstrap_peers {
         let address: Multiaddr = raw
             .parse()
             .with_context(|| format!("invalid bootstrap address {address}", address = raw))?;
+        if let Some(netgroup) = bootstrap_netgroup(&address) {
+            if !selected_netgroups.insert(netgroup.clone()) {
+                warn!(%netgroup, %raw, "bootstrap peer skipped because its network group is already represented");
+                continue;
+            }
+        }
         let key = address.to_string().split("/p2p/").next().unwrap_or_default().to_owned();
         bootstrap_retry.insert(key, (1, Instant::now()));
         match swarm.dial(address.clone()) {
             Ok(()) => info!(%address, "dialing bootstrap peer"),
             Err(error) => warn!(%address, %error, "bootstrap dial could not be started"),
         }
+    }
+    if selected_netgroups.len() < 3 {
+        warn!(distinct_netgroups = selected_netgroups.len(), "fewer than three distinct bootstrap network groups; Eclipse resistance is reduced");
     }
     let mut reconnect = tokio::time::interval_at(
         tokio::time::Instant::now() + Duration::from_secs(5),
@@ -997,3 +1030,27 @@ mod tests {
         assert_eq!(rejection.code, 1);
     }
 }
+
+#[cfg(test)]
+mod bootstrap_diversity_tests {
+    use super::*;
+
+    #[test]
+    fn ipv4_bootstrap_peers_are_grouped_by_sixteen_bit_prefix() {
+        let a: Multiaddr = "/ip4/192.0.2.10/tcp/30333".parse().unwrap();
+        let b: Multiaddr = "/ip4/192.0.2.99/tcp/30333".parse().unwrap();
+        let c: Multiaddr = "/ip4/192.0.3.10/tcp/30333".parse().unwrap();
+        assert_eq!(bootstrap_netgroup(&a), bootstrap_netgroup(&b));
+        assert_ne!(bootstrap_netgroup(&a), bootstrap_netgroup(&c));
+    }
+
+    #[test]
+    fn ipv6_bootstrap_peers_are_grouped_by_thirty_two_bit_prefix() {
+        let a: Multiaddr = "/ip6/2001:db8:1::1/tcp/30333".parse().unwrap();
+        let b: Multiaddr = "/ip6/2001:db8:1::2/tcp/30333".parse().unwrap();
+        let c: Multiaddr = "/ip6/2001:db9:1::1/tcp/30333".parse().unwrap();
+        assert_eq!(bootstrap_netgroup(&a), bootstrap_netgroup(&b));
+        assert_ne!(bootstrap_netgroup(&a), bootstrap_netgroup(&c));
+    }
+}
+
