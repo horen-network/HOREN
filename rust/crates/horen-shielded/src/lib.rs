@@ -463,7 +463,7 @@ mod tests {
 
     #[test]
     fn ironwood_bundle_decoder_fails_closed_on_empty_and_noncanonical_bytes() {
-        assert_eq!(decode_ironwood_bundle(&[]), Err(ShieldedVerifyError::InvalidBundleLength));
+        assert!(matches!(decode_ironwood_bundle(&[]), Err(ShieldedVerifyError::InvalidBundleLength)));
         assert!(decode_ironwood_bundle(&[0u8; 64]).is_err());
         assert_eq!(MAX_IRONWOOD_BUNDLE_BYTES, 1_000_000);
     }
