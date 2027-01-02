@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CONFIG1="${1:-"$ROOT/horen-local-testnet.toml"}"
+CONFIG_DIR="$(dirname "$CONFIG1")"
+CONFIG_NAME="$(basename "$CONFIG1")"
+CONFIG_STEM="${CONFIG_NAME%.*}"
+CONFIG2="$CONFIG_DIR/$CONFIG_STEM-node2.toml"
+LOG1="$CONFIG_DIR/horen-node1.log"
+LOG2="$CONFIG_DIR/horen-node2.log"
+BIN="$ROOT/rust/target/debug/horend"
+
+cd "$ROOT"
+cargo build --manifest-path "$ROOT/rust/Cargo.toml" -p horen-node
+if [[ ! -f "$CONFIG1" ]]; then
+  "$BIN" --create-local-testnet --config "$CONFIG1"
+fi
+
+"$BIN" --config "$CONFIG1" >"$LOG1" 2>&1 &
+PID1=$!
+"$BIN" --config "$CONFIG2" >"$LOG2" 2>&1 &
+PID2=$!
+
+cleanup() {
+  kill -INT "$PID2" "$PID1" 2>/dev/null || true
+  wait "$PID2" 2>/dev/null || true
+  wait "$PID1" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+synced=0
+for _ in $(seq 1 240); do
+  if grep -q "validated and stored synchronized HOREN block" "$LOG2"; then
+    synced=1
+    break
+  fi
+  if ! kill -0 "$PID1" 2>/dev/null || ! kill -0 "$PID2" 2>/dev/null; then
+    break
+  fi
+  sleep 1
+done
+
+cleanup
+trap - EXIT INT TERM
+
+if [[ "$synced" -ne 1 ]]; then
+  echo "Node 2 did not confirm block synchronization. Inspect:"
+  echo "  $LOG1"
+  echo "  $LOG2"
+  exit 1
+fi
+
+"$BIN" --config "$CONFIG2" --verify-chain
+echo "Local two-node HOREN testnet passed full canonical-chain verification."
