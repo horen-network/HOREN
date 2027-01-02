@@ -20,25 +20,41 @@ elif [[ ! -f "$CONFIG1" || ! -f "$CONFIG2" ]]; then
   exit 1
 fi
 
+PID1=""
+PID2=""
+cleanup() {
+  if [[ -n "$PID2" ]]; then
+    kill -INT "$PID2" 2>/dev/null || true
+    wait "$PID2" 2>/dev/null || true
+  fi
+  if [[ -n "$PID1" ]]; then
+    kill -INT "$PID1" 2>/dev/null || true
+    wait "$PID1" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT INT TERM
+
 "$BIN" --config "$CONFIG1" >"$LOG1" 2>&1 &
 PID1=$!
+listening=0
 for _ in $(seq 1 120); do
-  if grep -q "listening" "$LOG1"; then break; fi
+  if grep -q "listening" "$LOG1"; then
+    listening=1
+    break
+  fi
   if ! kill -0 "$PID1" 2>/dev/null; then
     echo "Node 1 exited before listening. Inspect $LOG1"
     exit 1
   fi
   sleep 1
 done
+if [[ "$listening" -ne 1 ]]; then
+  echo "Node 1 did not begin listening within 120 seconds. Inspect $LOG1"
+  exit 1
+fi
+
 "$BIN" --config "$CONFIG2" >"$LOG2" 2>&1 &
 PID2=$!
-
-cleanup() {
-  kill -INT "$PID2" "$PID1" 2>/dev/null || true
-  wait "$PID2" 2>/dev/null || true
-  wait "$PID1" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
 
 synced=0
 for _ in $(seq 1 240); do
