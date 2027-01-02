@@ -1,0 +1,29 @@
+{
+  "profile_version": 1,
+  "descriptor_version": 2,
+  "description": "HOREN v0.1 deterministic genesis vector; integers are little-endian unless explicitly noted.",
+  "inputs": {
+    "network_id": "01010101010101010101010101010101",
+    "timestamp": 1800000000,
+    "initial_target_big_endian": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "randomx_bootstrap_key": "0404040404040404040404040404040404040404040404040404040404040404",
+    "founder_recipient_commitment": "0505050505050505050505050505050505050505050505050505050505050505",
+    "founder_allocation_atomic_units": 210000000000000,
+    "coinbase_proof_fixture": "01020304"
+  },
+  "expected": {
+    "descriptor_v2_hex": "020001000101010101010101010101010101010100d2496b00000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff04040404040404040404040404040404040404040404040404040404040404040505050505050505050505050505050505050505050505050505050505050505",
+    "descriptor_commitment_blake3": "f87204bfdd4f0d7a577b34ec26b7c3293d525fbfa776c5ed4d2e6b9f0126672b",
+    "coinbase_v1_hex": "0100010101010101010101010101010101010000000000000000010004000000050505050505050505050505050505050505050505050505050505050505050501020304",
+    "genesis_body_v2_hex": "020044000000010001010101010101010101010101010101000000000000000001000400000005050505050505050505050505050505050505050505050505050505050505050102030400000000",
+    "transaction_root_v2": "433f3197306da7365c83dc1d2d97f70cf74ca543b9992b1a1ec2723e859fc7ff",
+    "state_root_v4": "4d966b87970c6a042b25400a26aaa19f1b597a255f83873744ae6415b7cd6256",
+    "genesis_header_v1_hex": "010001010101010101010101010101010101000000000000000000000000000000000000000000000000000000000000000000000000000000000000d2496b00000000433f3197306da7365c83dc1d2d97f70cf74ca543b9992b1a1ec2723e859fc7ff4d966b87970c6a042b25400a26aaa19f1b597a255f83873744ae6415b7cd6256ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0000000000000000",
+    "genesis_id_v2": "d91e8f1f3949cd718d83e3ed9749965a043dae522a3e43b4d6762e3607a89a12"
+  },
+  "notes": [
+    "The founder coinbase proof is a deterministic byte fixture only; it is not a valid Orchard proof.",
+    "A production network must replace the fixture network ID, timestamp, target, bootstrap key and founder recipient commitment before deriving its Genesis ID.",
+    "The vector verifies byte serialization and BLAKE3 commitments, not production proof verification or a public network launch."
+  ]
+}
