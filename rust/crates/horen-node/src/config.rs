@@ -105,6 +105,9 @@ impl NodeConfig {
         if body.encode().map_err(|error| anyhow::anyhow!("cannot re-encode genesis body: {error:?}"))? != body_bytes {
             bail!("genesis_body is not in canonical encoding");
         }
+        // This checks the descriptor/header/body commitment and founder output
+        // binding. Cryptographic coinbase proof verification is performed by
+        // build_genesis_v2 before the genesis record may be initialized.
         let founder_coinbase = body.coinbase().context("genesis body must contain the founder coinbase")?;
         if !body.transactions().is_empty() {
             bail!("genesis body cannot contain ordinary transactions");
