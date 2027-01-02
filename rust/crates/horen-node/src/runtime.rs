@@ -4,7 +4,7 @@ use crate::{config::NodeConfig, identity};
 use anyhow::{Context, Result, bail};
 use futures::StreamExt;
 use horen_consensus::{
-    validate_header_hash, BlockHeader, GenesisDescriptorV2, FUTURE_TIME_LIMIT_SECONDS,
+    validate_header_hash, BlockHeader, ChainWork, GenesisDescriptorV2, FUTURE_TIME_LIMIT_SECONDS,
 };
 use horen_pow::{randomx_key_block_height, resolve_randomx_key, RandomXEngine};
 use horen_validation::{
