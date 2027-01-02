@@ -458,6 +458,65 @@ pub struct PaymentOutput {
     pub memo: [u8; 512],
 }
 
+/// Local fee estimation policy. The default is aligned with the node mempool's
+/// minimum one atomic unit per encoded byte, with a conservative per-action
+/// size allowance. Nodes may require a higher fee; the mempool remains final.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FeePolicy {
+    pub base_fee: Amount,
+    pub minimum_fee_per_byte: u128,
+    pub per_action_surcharge: u128,
+    pub estimated_action_bytes: u64,
+    pub fixed_overhead_bytes: u64,
+    pub maximum_fee: Amount,
+}
+
+impl Default for FeePolicy {
+    fn default() -> Self {
+        Self {
+            base_fee: Amount::from_units(0),
+            minimum_fee_per_byte: 1,
+            per_action_surcharge: 0,
+            estimated_action_bytes: 4096,
+            fixed_overhead_bytes: 2048,
+            maximum_fee: Amount::from_units(u64::MAX as u128),
+        }
+    }
+}
+
+impl FeePolicy {
+    pub fn estimate_fee(
+        &self,
+        input_count: usize,
+        output_count: usize,
+    ) -> Result<Amount, WalletTransactionError> {
+        if input_count == 0 || output_count == 0
+            || input_count > horen_protocol::MAX_NULLIFIERS
+            || output_count > horen_protocol::MAX_OUTPUT_COMMITMENTS
+            || self.estimated_action_bytes == 0
+        {
+            return Err(WalletTransactionError::InvalidFeePolicy);
+        }
+        let actions = input_count.max(output_count).max(2) as u128;
+        let estimated_bytes = (self.fixed_overhead_bytes as u128)
+            .checked_add(actions.checked_mul(self.estimated_action_bytes as u128)
+                .ok_or(WalletTransactionError::FeeOverflow)?)
+            .ok_or(WalletTransactionError::FeeOverflow)?;
+        let byte_fee = estimated_bytes.checked_mul(self.minimum_fee_per_byte)
+            .ok_or(WalletTransactionError::FeeOverflow)?;
+        let action_fee = actions.checked_mul(self.per_action_surcharge)
+            .ok_or(WalletTransactionError::FeeOverflow)?;
+        let total = self.base_fee.units()
+            .checked_add(byte_fee)
+            .and_then(|value| value.checked_add(action_fee))
+            .ok_or(WalletTransactionError::FeeOverflow)?;
+        if total > self.maximum_fee.units() {
+            return Err(WalletTransactionError::FeeCapExceeded);
+        }
+        Ok(Amount::from_units(total))
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WalletTransactionError {
     NoOutputs,
@@ -472,6 +531,9 @@ pub enum WalletTransactionError {
     FeeOutOfRange,
     ProofConstructionFailed,
     InvalidGeneratedTransaction,
+    InvalidFeePolicy,
+    FeeOverflow,
+    FeeCapExceeded,
 }
 
 impl Wallet {
@@ -818,6 +880,18 @@ pub enum WalletStorageError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fee_policy_estimates_bounded_fee_from_input_and_output_counts() {
+        let policy = FeePolicy::default();
+        let fee_two_actions = policy.estimate_fee(1, 1).unwrap();
+        let fee_many_actions = policy.estimate_fee(4, 3).unwrap();
+        assert_eq!(fee_two_actions.units(), 10_240);
+        assert_eq!(fee_many_actions.units(), 18_432);
+        assert!(fee_many_actions > fee_two_actions);
+        let capped = FeePolicy { maximum_fee: Amount::from_units(1), ..policy };
+        assert_eq!(capped.estimate_fee(1, 1), Err(WalletTransactionError::FeeCapExceeded));
+    }
 
     #[test]
     fn bip39_restore_reproduces_zip32_wallet_and_address() {
