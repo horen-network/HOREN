@@ -86,4 +86,13 @@ This repository contains third-party source components. Their original copyright
 
 ## Genesis construction status
 
-Genesis v2 is a deterministic unmined anchor (nonce zero); RandomX mining begins at height one. Node configuration requires a 124-byte v2 descriptor, canonical header/body, and a cryptographically valid Orchard founder coinbase proof. The JSON file at [genesis-v2.json](docs/consensus/vectors/v0.1/genesis-v2.json) is only a serialization input fixture with a deliberately synthetic proof; it is not a valid Genesis vector or launch configuration.\n\nTo generate a disposable local-only two-node testnet with real Orchard proofs and one mined RandomX block, run:\n\n```bash\ncargo run --manifest-path rust/Cargo.toml -p horen-node -- --create-local-testnet --config ./horen-local-testnet.toml\nbash scripts/run-local-testnet.sh ./horen-local-testnet.toml\n```\n\nThe generator writes separate node configurations and a testnet-only founder key. Do not reuse that key or the generated network for production. The script starts both loopback nodes, waits for Node 2 to synchronize, stops them, and runs `--verify-chain` against Node 2. This workflow and its tests are implemented but have not yet been executed here because the current environment has no Rust toolchain.
+Genesis v2 is a deterministic unmined anchor (nonce zero); RandomX mining begins at height one. Node configuration requires a 124-byte v2 descriptor, canonical header/body, and a cryptographically valid Orchard founder coinbase proof. The JSON file at [genesis-v2.json](docs/consensus/vectors/v0.1/genesis-v2.json) is only a serialization input fixture with a deliberately synthetic proof; it is not a valid Genesis vector or launch configuration.
+
+To generate a disposable local-only two-node testnet with real Orchard proofs and one mined RandomX block, run:
+
+```bash
+cargo run --manifest-path rust/Cargo.toml -p horen-node -- --create-local-testnet --config ./horen-local-testnet.toml
+bash scripts/run-local-testnet.sh ./horen-local-testnet.toml
+```
+
+The generator writes separate node configurations and a testnet-only founder key. Do not reuse that key or the generated network for production. The script starts both loopback nodes, waits for Node 2 to synchronize, stops them, and runs `--verify-chain` against Node 2. This workflow and its tests are implemented but have not yet been executed here because the current environment has no Rust toolchain.
