@@ -397,6 +397,24 @@ impl WalletChainTracker {
         Ok(Self { genesis_hash, height, tip, commitments, journal })
     }
 
+    pub fn encrypted_checkpoint(&self, password: &str) -> Result<Vec<u8>, WalletStorageError> {
+        let checkpoint = self.encode_checkpoint()
+            .map_err(|_| WalletStorageError::InvalidCheckpoint)?;
+        EncryptedWalletData::encrypt(&checkpoint, password)
+    }
+
+    pub fn restore_encrypted_checkpoint(
+        blob: &[u8],
+        password: &str,
+        expected_genesis: Hash32,
+    ) -> Result<Self, WalletStorageError> {
+        let checkpoint = EncryptedWalletData::decrypt(blob, password)?;
+        Self::decode_checkpoint(&checkpoint, expected_genesis).map_err(|error| match error {
+            WalletError::WrongGenesis => WalletStorageError::WrongGenesis,
+            _ => WalletStorageError::InvalidCheckpoint,
+        })
+    }
+
     pub fn commitment_at(&self, position: u64) -> Option<Hash32> {
         self.commitments.get(usize::try_from(position).ok()?).copied()
     }
@@ -598,6 +616,81 @@ impl Wallet {
     }
 }
 
+pub struct EncryptedWalletData;
+
+impl EncryptedWalletData {
+    const MAGIC: &'static [u8; 8] = b"HRNWDB01";
+    const VERSION: u8 = 1;
+    const MEMORY_KIB: u32 = 65_536;
+    const ITERATIONS: u32 = 3;
+    const LANES: u32 = 1;
+    const HEADER_LEN: usize = 58;
+
+    fn derive_key(password: &str, salt: &[u8]) -> Result<Zeroizing<[u8; 32]>, WalletStorageError> {
+        if password.is_empty() { return Err(WalletStorageError::EmptyPassword); }
+        let params = Params::new(Self::MEMORY_KIB, Self::ITERATIONS, Self::LANES, Some(32))
+            .map_err(|_| WalletStorageError::KdfFailure)?;
+        let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+        let mut key = Zeroizing::new([0u8; 32]);
+        argon2.hash_password_into(password.as_bytes(), salt, &mut key[..])
+            .map_err(|_| WalletStorageError::KdfFailure)?;
+        Ok(key)
+    }
+
+    pub fn encrypt(plaintext: &[u8], password: &str) -> Result<Vec<u8>, WalletStorageError> {
+        if plaintext.len() > MAX_WALLET_CHECKPOINT_BYTES {
+            return Err(WalletStorageError::PayloadTooLarge);
+        }
+        let mut salt = [0u8; 16];
+        let mut nonce = [0u8; 24];
+        rand::rng().fill(&mut salt);
+        rand::rng().fill(&mut nonce);
+        let key = Self::derive_key(password, &salt)?;
+        let cipher = XChaCha20Poly1305::new_from_slice(&key[..])
+            .map_err(|_| WalletStorageError::EncryptionFailure)?;
+        let mut header = Vec::with_capacity(Self::HEADER_LEN);
+        header.extend_from_slice(Self::MAGIC);
+        header.push(Self::VERSION);
+        header.extend_from_slice(&Self::MEMORY_KIB.to_le_bytes());
+        header.extend_from_slice(&Self::ITERATIONS.to_le_bytes());
+        header.push(Self::LANES as u8);
+        header.extend_from_slice(&salt);
+        header.extend_from_slice(&nonce);
+        let ciphertext = cipher.encrypt(
+            XNonce::from_slice(&nonce),
+            Payload { msg: plaintext, aad: &header },
+        ).map_err(|_| WalletStorageError::EncryptionFailure)?;
+        header.extend_from_slice(&ciphertext);
+        Ok(header)
+    }
+
+    pub fn decrypt(blob: &[u8], password: &str) -> Result<Vec<u8>, WalletStorageError> {
+        if blob.len() < Self::HEADER_LEN + 16
+            || blob.len() > Self::HEADER_LEN + MAX_WALLET_CHECKPOINT_BYTES + 16
+            || &blob[..8] != Self::MAGIC
+            || blob[8] != Self::VERSION
+        {
+            return Err(WalletStorageError::InvalidFormat);
+        }
+        let memory = u32::from_le_bytes(blob[9..13].try_into().map_err(|_| WalletStorageError::InvalidFormat)?);
+        let iterations = u32::from_le_bytes(blob[13..17].try_into().map_err(|_| WalletStorageError::InvalidFormat)?);
+        let lanes = blob[17] as u32;
+        if memory != Self::MEMORY_KIB || iterations != Self::ITERATIONS || lanes != Self::LANES {
+            return Err(WalletStorageError::UnsupportedKdfParameters);
+        }
+        let salt = &blob[18..34];
+        let nonce = &blob[34..58];
+        let key = Self::derive_key(password, salt)?;
+        let cipher = XChaCha20Poly1305::new_from_slice(&key[..])
+            .map_err(|_| WalletStorageError::DecryptionFailure)?;
+        let plaintext = Zeroizing::new(cipher.decrypt(
+            XNonce::from_slice(nonce),
+            Payload { msg: &blob[Self::HEADER_LEN..], aad: &blob[..Self::HEADER_LEN] },
+        ).map_err(|_| WalletStorageError::WrongPasswordOrCorrupt)?);
+        Ok(plaintext.to_vec())
+    }
+}
+
 /// Encrypted local backup of a BIP-39 phrase. The format uses Argon2id and
 /// XChaCha20-Poly1305 with fixed, versioned KDF parameters and authenticated
 /// header bytes. It stores no BIP-39 passphrase.
@@ -717,6 +810,9 @@ pub enum WalletStorageError {
     EncryptionFailure,
     DecryptionFailure,
     WrongPasswordOrCorrupt,
+    PayloadTooLarge,
+    InvalidCheckpoint,
+    WrongGenesis,
 }
 
 #[cfg(test)]
@@ -751,6 +847,34 @@ mod tests {
         let mnemonic = Mnemonic::from_entropy_in(Language::English, &[9u8; 32]).unwrap();
         let phrase = mnemonic.words().collect::<Vec<_>>().join(" ");
         assert_eq!(Wallet::restore_account(&phrase, "", 1 << 31).err(), Some(WalletError::InvalidAccount));
+    }
+
+    #[test]
+    fn encrypted_checkpoint_survives_restore_and_reorg() {
+        let genesis = Hash32::new([0; 32]);
+        let one = Hash32::new([1; 32]);
+        let two = Hash32::new([2; 32]);
+        let mut tracker = WalletChainTracker::from_genesis(genesis);
+        tracker.attach_block(genesis, one, 1, &[Hash32::new([3; 32])]).unwrap();
+        tracker.attach_block(one, two, 2, &[Hash32::new([4; 32])]).unwrap();
+        let blob = tracker.encrypted_checkpoint("wallet passphrase").unwrap();
+        let mut restored = WalletChainTracker::restore_encrypted_checkpoint(
+            &blob, "wallet passphrase", genesis,
+        ).unwrap();
+        assert_eq!(restored.height(), 2);
+        assert_eq!(restored.tip(), two);
+        assert_eq!(restored.commitment_count(), 2);
+        restored.detach_tip(two).unwrap();
+        assert_eq!(restored.tip(), one);
+        assert_eq!(restored.commitment_count(), 1);
+        assert_eq!(
+            WalletChainTracker::restore_encrypted_checkpoint(&blob, "wrong", genesis).err(),
+            Some(WalletStorageError::WrongPasswordOrCorrupt)
+        );
+        assert_eq!(
+            WalletChainTracker::restore_encrypted_checkpoint(&blob, "wallet passphrase", Hash32::new([9; 32])).err(),
+            Some(WalletStorageError::WrongGenesis)
+        );
     }
 
     #[test]
