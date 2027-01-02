@@ -7,7 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-libp2p = { version = "=0.57.1", default-features = false, features = ["tokio", "tcp", "quic", "noise", "yamux", "gossipsub", "identify", "ping", "kad", "macros", "ed25519"] }
+libp2p = { version = "=0.57.1", default-features = false, features = ["tokio", "tcp", "quic", "noise", "yamux", "gossipsub", "identify", "ping", "kad", "request-response", "macros", "ed25519"] }
 blake3 = "=1.8.9"
 horen-consensus = { path = "../horen-consensus" }
 horen-protocol = { path = "../horen-protocol" }
@@ -16,3 +16,4 @@ horen-primitives = { path = "../horen-primitives" }
 
 [lints]
 workspace = true
+async-trait = "0.1"
