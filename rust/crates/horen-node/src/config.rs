@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, Result, bail};
+use horen_consensus::GenesisDescriptor;
 use horen_network::{MAX_FRAME_PAYLOAD_BYTES, NetworkConfig};
 use horen_primitives::{Hash32, NetworkId};
 use libp2p::Multiaddr;
@@ -16,6 +17,8 @@ const CONFIG_TEMPLATE: &str = r#"# HOREN node configuration.
 network_id = ""
 magic = ""
 genesis_hash = ""
+# Canonical GenesisDescriptor::encode() bytes, hexadecimal.
+genesis_descriptor = ""
 protocol_version = 1
 
 # Local durable node data. Keep this directory private and backed up.
@@ -36,6 +39,7 @@ pub struct NodeConfig {
     pub network_id: String,
     pub magic: String,
     pub genesis_hash: String,
+    pub genesis_descriptor: String,
     pub protocol_version: u16,
     pub data_dir: PathBuf,
     #[serde(default = "default_listeners")]
@@ -65,6 +69,17 @@ impl NodeConfig {
         let network_id = parse_hex::<16>("network_id", &self.network_id)?;
         let magic = parse_hex::<4>("magic", &self.magic)?;
         let genesis_hash = parse_hex::<32>("genesis_hash", &self.genesis_hash)?;
+        let descriptor_bytes = hex::decode(&self.genesis_descriptor)
+            .context("genesis_descriptor must be hexadecimal canonical descriptor bytes")?;
+        if descriptor_bytes.is_empty() || descriptor_bytes.len() > 512 {
+            bail!("genesis_descriptor must be between 1 and 512 bytes");
+        }
+        let genesis = GenesisDescriptor::decode(&descriptor_bytes)
+            .map_err(|error| anyhow::anyhow!("invalid genesis descriptor: {error:?}"))?;
+        let configured_network_id = NetworkId::new(network_id);
+        if genesis.network_id() != configured_network_id {
+            bail!("genesis descriptor network_id does not match configured network_id");
+        }
 
         let network = NetworkConfig::new(
             magic,
@@ -150,6 +165,7 @@ mod tests {
             network_id: String::new(),
             magic: String::new(),
             genesis_hash: String::new(),
+            genesis_descriptor: String::new(),
             protocol_version: 1,
             data_dir: PathBuf::from("./node-data"),
             listen_on: default_listeners(),

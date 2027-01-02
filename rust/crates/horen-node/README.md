@@ -5,7 +5,7 @@ This crate adds the first executable HOREN process, `horend`, and the supervised
 ## Current scope
 
 - Explicit TOML configuration for network ID, magic, genesis hash, protocol version, data directory, listeners and bootstrap peers.
-- Fail-closed validation of network identifiers and multiaddresses; no invented network or genesis constants.
+- Fail-closed validation of network identifiers, canonical GenesisDescriptor bytes, descriptor/network-ID consistency and multiaddresses; no invented network or genesis constants.
 - Persistent Ed25519 libp2p peer identity stored as protobuf in the data directory.
 - Atomic first-write installation, owner-only permissions on Unix, corruption/symlink refusal, and stable PeerId across restarts.
 - Authenticated TCP/Noise/Yamux and QUIC transports from the existing `horen-network` crate.
@@ -21,7 +21,8 @@ From the repository's `rust/` directory:
 ```sh
 cargo run -p horen-node -- --init-config
 # Edit horen.toml: supply the approved network_id (16 bytes hex),
-# magic (4 bytes hex), genesis_hash (32 bytes hex), and protocol_version.
+# magic (4 bytes hex), genesis_hash (32 bytes hex), the canonical
+# GenesisDescriptor::encode() bytes as hex, and protocol_version.
 cargo run -p horen-node -- --config horen.toml
 ```
 

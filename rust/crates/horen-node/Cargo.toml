@@ -16,6 +16,7 @@ clap = { version = "4.5", features = ["derive"] }
 futures = "0.3"
 hex = "0.4"
 horen-network = { path = "../horen-network" }
+horen-consensus = { path = "../horen-consensus" }
 horen-primitives = { path = "../horen-primitives" }
 libp2p = { version = "=0.57.1", default-features = false, features = ["tokio", "tcp", "quic", "noise", "yamux", "gossipsub", "identify", "ping", "kad", "macros", "ed25519"] }
 serde = { version = "1", features = ["derive"] }
