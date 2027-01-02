@@ -56,7 +56,14 @@ pub async fn run(config: NodeConfig) -> Result<()> {
     }
 
     match chain_store.tip()? {
-        Some(tip) => info!(height = tip.height, hash = %hex::encode(tip.hash.as_bytes()), "local canonical chain loaded"),
+        Some(tip) => {
+            let local_genesis = chain_store.canonical_hash(0)?
+                .context("local chain has a tip but no canonical genesis index")?;
+            if local_genesis != network.genesis_hash() {
+                bail!("local chain database genesis does not match configured genesis_hash");
+            }
+            info!(height = tip.height, hash = %hex::encode(tip.hash.as_bytes()), "local canonical chain loaded");
+        }
         None => info!("chain database is empty; configured genesis is not initialized yet"),
     }
 
