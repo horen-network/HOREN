@@ -1293,6 +1293,10 @@ mod tests {
         assert_eq!(built.header.height(), BlockHeight::new(0));
         assert_eq!(built.header.nonce(), 0);
         assert_eq!(built.state.total_issued(), horen_consensus::FOUNDER_ALLOCATION);
+        let (stored_genesis, genesis_changes) = built.into_storage_parts().unwrap();
+        assert_eq!(stored_genesis.hash, built.id);
+        assert_eq!(stored_genesis.cumulative_work, [0; 32]);
+        assert!(!genesis_changes.is_empty());
         assert_eq!(built.id, horen_consensus::deterministic_genesis_id(
             &descriptor,
             &built.header,
