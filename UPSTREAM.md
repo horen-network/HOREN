@@ -112,3 +112,17 @@ The Founder Sovereign Recovery ADR was prepared after reviewing four independent
 No upstream source files, cryptographic implementations, wallet formats, or contract code were imported. Before any future dependency or source reuse, pin an immutable revision, review exact files and license obligations, and document hashes, modifications, and security rationale. SLIP-39 and BIP-39 are proposed interoperability standards, not yet frozen HOREN wallet consensus or key-derivation rules.
 
 The ADR explicitly rejects a recovery backdoor: if all recovery shares and all copies of the root secret are lost and the mnemonic is forgotten, cryptographic ownership cannot be reconstructed by the protocol. No server, guardian, identity provider, or developer override is introduced.
+
+
+## Consensus and shielded-validation research (2027-01-02)
+
+The HOREN consensus profile proposal was prepared after reviewing current upstream implementations and documentation. These are architecture/protocol references only; no source files were copied in this documentation change.
+
+- **Bitcoin Core** — MIT. Reviewed deterministic network genesis parameters, block validation, chainwork, and transaction Merkle tree architecture. https://github.com/bitcoin/bitcoin
+- **Monero** — BSD-3-Clause. Reviewed RandomX integration, branch-aware chain validation, emission and transaction privacy engineering. https://github.com/monero-project/monero
+- **Tari** — BSD-3-Clause. Reviewed modular Rust base-node/wallet/miner separation, RandomX mining and LWMA operation. The Tari mining RFC describes a 90-block LWMA window in its own multi-PoW profile; HOREN does not adopt Tari's constants. https://github.com/tari-project/tari ; https://rfc.tari.com/RFC-0131_Mining
+- **Zcash Foundation Zebra** — repository includes Apache-2.0 and MIT licensed components. Reviewed staged structural, semantic and contextual block validation, persistent chain state, and competing-chain handling. https://github.com/ZcashFoundation/zebra
+- **Zcash Orchard** — MIT/Apache-2.0 dual-licensed repository. Reviewed shielded Action format and proof verification. HOREN's Orchard adapter is not equivalent to a fully integrated HOREN transaction system. https://github.com/zcash/orchard
+- **Zcash Halo2** — MIT/Apache-2.0 dual-licensed repository. Reviewed proof-system integration requirements. https://github.com/zcash/halo2
+
+No source code, consensus constants, transaction formats, or cryptographic parameters were imported or copied for this research. The monetary values in the consensus profile document are a proposal, not activated network constants. Any future code reuse requires immutable commit pinning, exact file-level license review, retained notices, hashes, modification records, and security review.
