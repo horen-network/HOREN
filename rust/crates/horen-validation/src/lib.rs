@@ -16,7 +16,11 @@ use horen_consensus::{
     MEDIAN_TIME_WINDOW, WorkError, HOREN_MONETARY_PARAMETERS,
 };
 use horen_consensus::{maximum_coinbase_claim, MonetaryError, MonetaryParameters};
-use horen_primitives::{BlockHeight, Hash32};
+use horen_primitives::{Amount, BlockHeight, Hash32};
+use horen_shielded::{
+    bundle_public_effects, canonical_bundle_effects, coinbase_sighash,
+    decode_ironwood_bundle, IronwoodVerifier,
+};
 use horen_protocol::{
     ApplyError, ChainState, CoinbaseDecodeError, CoinbaseError, CoinbaseProofVerifier,
     CoinbaseTransaction, DecodeError, IssuanceError, ProofVerifier, ShieldedTransaction,
@@ -28,6 +32,84 @@ use std::collections::BTreeMap;
 
 pub const MAX_BLOCK_TRANSACTIONS: usize = 10_000;
 pub const MAX_BLOCK_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+/// Production Orchard/Ironwood consensus verifier bound to one immutable
+/// GenesisDescriptorV2. A verifier cannot be reused across HOREN networks.
+pub struct IronwoodConsensusVerifier {
+    verifier: IronwoodVerifier,
+    genesis_descriptor_commitment: Hash32,
+}
+
+impl IronwoodConsensusVerifier {
+    pub fn new(genesis: &GenesisDescriptorV2) -> Result<Self, GenesisDescriptorV2Error> {
+        Ok(Self {
+            verifier: IronwoodVerifier::new(),
+            genesis_descriptor_commitment: genesis.descriptor_commitment()?,
+        })
+    }
+
+    pub const fn genesis_descriptor_commitment(&self) -> Hash32 {
+        self.genesis_descriptor_commitment
+    }
+}
+
+impl ProofVerifier for IronwoodConsensusVerifier {
+    fn verify(&self, transaction: &ShieldedTransaction) -> bool {
+        let Ok(bundle) = decode_ironwood_bundle(transaction.proof()) else {
+            return false;
+        };
+        let (nullifiers, outputs) = bundle_public_effects(&bundle);
+        if nullifiers != transaction.nullifiers() || outputs != transaction.output_commitments() {
+            return false;
+        }
+        let Ok(fee) = i64::try_from(transaction.fee().units()) else {
+            return false;
+        };
+        if *bundle.value_balance() != fee {
+            return false;
+        }
+        let Ok(effects) = canonical_bundle_effects(&bundle) else {
+            return false;
+        };
+        self.verifier.verify_bundle_for_context(
+            &bundle,
+            transaction.network_id(),
+            self.genesis_descriptor_commitment,
+            transaction.expiry_height(),
+            &effects,
+            rand::rng(),
+        ).is_ok()
+    }
+}
+
+impl CoinbaseProofVerifier for IronwoodConsensusVerifier {
+    fn verify_coinbase(&self, transaction: &CoinbaseTransaction, expected_claim: Amount) -> bool {
+        let Ok(bundle) = decode_ironwood_bundle(transaction.proof()) else {
+            return false;
+        };
+        let (_, outputs) = bundle_public_effects(&bundle);
+        if outputs != transaction.output_commitments() {
+            return false;
+        }
+        let Ok(effects) = canonical_bundle_effects(&bundle) else {
+            return false;
+        };
+        let sighash = coinbase_sighash(
+            transaction.network_id(),
+            self.genesis_descriptor_commitment,
+            transaction.height(),
+            expected_claim,
+            &effects,
+        );
+        self.verifier.verify_coinbase_bundle(
+            &bundle,
+            expected_claim,
+            sighash,
+            rand::rng(),
+        ).is_ok()
+    }
+}
+
 const BODY_VERSION: u16 = 2;
 const MAX_COINBASE_OUTPUTS_BYTES: usize = horen_protocol::MAX_COINBASE_OUTPUTS * 32;
 
