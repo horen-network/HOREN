@@ -243,6 +243,8 @@ impl WalletChainTracker {
         commitments: &[Hash32],
     ) -> Result<(), WalletError> {
         if parent != self.tip
+            || hash == parent
+            || self.journal.iter().any(|block| block.hash == hash)
             || height != self.height.checked_add(1).ok_or(WalletError::InvalidChainTransition)?
         {
             return Err(WalletError::InvalidChainTransition);
@@ -461,7 +463,7 @@ impl Wallet {
         let bundle = decode_ironwood_bundle(&proof)
             .map_err(|_| WalletTransactionError::InvalidGeneratedTransaction)?;
         let (proof_nullifiers, output_commitments) = bundle_public_effects(&bundle);
-        if proof_nullifiers != nullifiers {
+        if nullifiers.iter().any(|nullifier| !proof_nullifiers.contains(nullifier)) {
             return Err(WalletTransactionError::InvalidGeneratedTransaction);
         }
         ShieldedTransaction::new(
