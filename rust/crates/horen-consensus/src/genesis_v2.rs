@@ -68,11 +68,12 @@ impl GenesisDescriptorV2 {
 
     /// Canonical fixed-width v2 encoding. There is intentionally no founder
     /// vesting schedule or caller-supplied founder amount.
-    pub fn encode(&self) -> Result<[u8; 122], GenesisDescriptorV2Error> {
+    pub fn encode(&self) -> Result<[u8; 124], GenesisDescriptorV2Error> {
         self.validate()?;
-        let mut out = [0u8; 122];
+        let mut out = [0u8; 124];
         let mut cursor = 0usize;
         put(&mut out, &mut cursor, &GENESIS_DESCRIPTOR_V2_VERSION.to_le_bytes());
+        put(&mut out, &mut cursor, &HOREN_PROFILE_VERSION.to_le_bytes());
         put(&mut out, &mut cursor, self.network_id.as_bytes());
         put(&mut out, &mut cursor, &self.timestamp.to_le_bytes());
         put(&mut out, &mut cursor, self.initial_target.as_bytes());
@@ -83,8 +84,8 @@ impl GenesisDescriptorV2 {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, GenesisDescriptorV2Error> {
-        if bytes.len() != 122 {
-            return Err(if bytes.len() < 122 {
+        if bytes.len() != 124 {
+            return Err(if bytes.len() < 124 {
                 GenesisDescriptorV2Error::Truncated
             } else {
                 GenesisDescriptorV2Error::TrailingBytes
@@ -219,7 +220,7 @@ mod tests {
     fn v2_descriptor_round_trips_with_immediately_spendable_founder_allocation() {
         let (descriptor, _, _, _, _) = fixture();
         let bytes = descriptor.encode().unwrap();
-        assert_eq!(bytes.len(), 122);
+        assert_eq!(bytes.len(), 124);
         assert_eq!(GenesisDescriptorV2::decode(&bytes), Ok(descriptor));
         assert_eq!(descriptor.founder_allocation(), crate::FOUNDER_ALLOCATION);
         assert_eq!(descriptor.descriptor_commitment(), GenesisDescriptorV2::decode(&bytes).unwrap().descriptor_commitment());
