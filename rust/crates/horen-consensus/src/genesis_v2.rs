@@ -274,6 +274,19 @@ mod tests {
     }
 
     #[test]
+    fn descriptor_rejects_an_initial_target_outside_the_frozen_profile() {
+        let (descriptor, _, _, _, _) = fixture();
+        let wrong = GenesisDescriptorV2::new(
+            descriptor.network_id(),
+            descriptor.timestamp(),
+            PowTarget::new([0xff; 32]),
+            *descriptor.randomx_bootstrap_key(),
+            descriptor.founder_recipient_commitment(),
+        );
+        assert_eq!(wrong.validate(), Err(GenesisDescriptorV2Error::UnexpectedInitialTarget));
+    }
+
+    #[test]
     fn descriptor_rejects_trailing_truncated_and_unsupported_bytes() {
         let (descriptor, _, _, _, _) = fixture();
         let bytes = descriptor.encode().unwrap();
