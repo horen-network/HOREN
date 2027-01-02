@@ -14,6 +14,7 @@ mod chainwork;
 mod difficulty;
 mod genesis;
 mod monetary;
+mod profile;
 
 pub use chainwork::{compare_fork_work, ChainWork, ForkChoice, WorkError};
 pub use difficulty::{
@@ -22,6 +23,13 @@ pub use difficulty::{
     TARGET_BLOCK_SECONDS,
 };
 pub use genesis::{GenesisDescriptor, GenesisDescriptorError};
+pub use profile::{
+    founder_allocation_is_immediately_spendable, miner_subsidy,
+    ATOMIC_UNITS_PER_HOREN, FOUNDER_ALLOCATION, FOUNDER_ALLOCATION_BASIS_POINTS,
+    HALVING_INTERVAL_BLOCKS, HOREN_MONETARY_PARAMETERS, HOREN_PROFILE_VERSION,
+    INITIAL_MINER_SUBSIDY, INITIAL_MINER_SUBSIDY_HOREN, MAXIMUM_SUPPLY,
+    MAXIMUM_SUPPLY_HOREN, MINING_BUDGET,
+};
 pub use monetary::{
     maximum_coinbase_claim, founder_vested_amount, FounderVestingSchedule,
     MonetaryError, MonetaryParameters,
