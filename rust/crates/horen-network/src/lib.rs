@@ -4,10 +4,13 @@
 //!
 //! This crate defines bounded message framing, canonical payload codecs,
 //! network/genesis handshake, and the authenticated libp2p behaviour used by
-//! the HOREN node runtime. Block synchronization and consensus processing are
-//! intentionally separate runtime stages.
+//! the HOREN node runtime. Sync requests use a separate bounded request/response
+//! substream; received chain data remains untrusted until consensus validation.
 
 use horen_primitives::{Hash32, NetworkId};
+
+mod sync_codec;
+pub use sync_codec::HorenSyncCodec;
 
 mod messages;
 pub use messages::{BlockMessage, GetBlockRequest, GetHeadersRequest, HeaderBatch, InventoryItem, InventoryKind, InventoryMessage, PingMessage, RejectMessage, TransactionMessage, WireMessageError};
@@ -422,7 +425,7 @@ mod tests {
 // ---- Authenticated transport foundation (rust-libp2p) --------------------
 
 use libp2p::{
-    gossipsub, identify, kad, noise, ping, tcp, yamux,
+    gossipsub, identify, kad, noise, ping, request_response, tcp, yamux,
     swarm::{NetworkBehaviour, StreamProtocol, Swarm},
 };
 
@@ -434,6 +437,7 @@ pub struct HorenBehaviour {
     pub identify: identify::Behaviour,
     pub ping: ping::Behaviour,
     pub discovery: kad::Behaviour<kad::store::MemoryStore>,
+    pub sync: request_response::Behaviour<HorenSyncCodec>,
 }
 
 /// Construct a libp2p swarm with authenticated encrypted TCP (Noise/Yamux)
@@ -480,7 +484,15 @@ pub fn build_swarm(
                 kad::store::MemoryStore::new(peer_id),
                 kad_config,
             );
-            Ok(HorenBehaviour { gossip, identify, ping, discovery })
+            let sync_protocol = StreamProtocol::try_from_owned(
+                format!("/horen/{network_suffix}/sync/1.0.0"),
+            ).map_err(|error| std::io::Error::other(error.to_string()))?;
+            let sync = request_response::Behaviour::with_codec(
+                HorenSyncCodec,
+                [(sync_protocol, request_response::ProtocolSupport::Full)],
+                request_response::Config::default(),
+            );
+            Ok(HorenBehaviour { gossip, identify, ping, discovery, sync })
         })?
         .build();
     Ok(swarm)
