@@ -19,7 +19,7 @@ use horen_consensus::{maximum_coinbase_claim, MonetaryError, MonetaryParameters}
 use horen_primitives::{Amount, BlockHeight, Hash32};
 use horen_shielded::{
     bundle_public_effects, canonical_bundle_effects, coinbase_sighash,
-    decode_ironwood_bundle, IronwoodVerifier,
+    decode_ironwood_bundle, empty_orchard_anchor, IronwoodVerifier,
 };
 use horen_protocol::{
     ApplyError, ChainState, CoinbaseDecodeError, CoinbaseError, CoinbaseProofVerifier,
@@ -54,12 +54,15 @@ impl IronwoodConsensusVerifier {
 }
 
 impl ProofVerifier for IronwoodConsensusVerifier {
-    fn verify(&self, transaction: &ShieldedTransaction) -> bool {
+    fn verify(&self, transaction: &ShieldedTransaction, expected_anchor: Hash32) -> bool {
         let Ok(bundle) = decode_ironwood_bundle(transaction.proof()) else {
             return false;
         };
+        if bundle.anchor().to_bytes().as_slice() != expected_anchor.as_bytes() {
+            return false;
+        }
         let (nullifiers, outputs) = bundle_public_effects(&bundle);
-        if nullifiers != transaction.nullifiers() || outputs != transaction.output_commitments() {
+        if nullifiers.as_slice() != transaction.nullifiers() || outputs.as_slice() != transaction.output_commitments() {
             return false;
         }
         let Ok(fee) = i64::try_from(transaction.fee().units()) else {
@@ -87,8 +90,11 @@ impl CoinbaseProofVerifier for IronwoodConsensusVerifier {
         let Ok(bundle) = decode_ironwood_bundle(transaction.proof()) else {
             return false;
         };
+        if bundle.anchor().to_bytes().as_slice() != empty_orchard_anchor().as_bytes() {
+            return false;
+        }
         let (_, outputs) = bundle_public_effects(&bundle);
-        if outputs != transaction.output_commitments() {
+        if outputs.as_slice() != transaction.output_commitments() {
             return false;
         }
         let Ok(effects) = canonical_bundle_effects(&bundle) else {
@@ -439,20 +445,24 @@ pub fn validate_block<P: ProofOfWork, V: ProofVerifier>(
         return Err(BlockValidationError::TransactionRootMismatch);
     }
 
+    let block_anchor = parent_state.orchard_anchor();
     let mut next_state = parent_state.clone();
     let mut block_fees = horen_primitives::Amount::from_units(0);
+    for transaction in body.transactions() {
+        block_fees = block_fees
+            .checked_add(transaction.fee())
+            .ok_or(BlockValidationError::Transaction(ApplyError::FeeOverflow))?;
+    }
     for transaction in body.transactions() {
         next_state
             .apply_transaction(
                 transaction,
                 context.expected_network,
                 header.height(),
+                block_anchor,
                 proof_verifier,
             )
             .map_err(BlockValidationError::Transaction)?;
-        block_fees = block_fees
-            .checked_add(transaction.fee())
-            .ok_or(BlockValidationError::Transaction(ApplyError::FeeOverflow))?;
     }
 
     let state_root = next_state.state_commitment();
@@ -747,17 +757,10 @@ where
         return Err(BlockValidationError::TransactionRootMismatch);
     }
 
+    let block_anchor = parent_state.orchard_anchor();
     let mut next_state = parent_state.clone();
     let mut block_fees = horen_primitives::Amount::from_units(0);
     for transaction in body.transactions() {
-        next_state
-            .apply_transaction(
-                transaction,
-                context.expected_network,
-                header.height(),
-                proof_verifier,
-            )
-            .map_err(BlockValidationError::Transaction)?;
         block_fees = block_fees
             .checked_add(transaction.fee())
             .ok_or(BlockValidationError::Transaction(ApplyError::FeeOverflow))?;
@@ -772,14 +775,26 @@ where
         return Err(BlockValidationError::InvalidCoinbaseProof);
     }
 
-    // These updates happen only on the cloned candidate state. Any later
-    // validation error discards them without mutating the parent's state.
+    // Coinbase outputs are the first note-tree leaves in the block. Every
+    // ordinary transaction proves against the parent-block anchor, never an
+    // anchor that includes outputs created in this same block.
     next_state
         .apply_issuance(subsidy, monetary.maximum_supply)
         .map_err(BlockValidationError::Issuance)?;
     next_state
         .apply_coinbase_outputs(coinbase.output_commitments())
         .map_err(BlockValidationError::CoinbaseState)?;
+    for transaction in body.transactions() {
+        next_state
+            .apply_transaction(
+                transaction,
+                context.expected_network,
+                header.height(),
+                block_anchor,
+                proof_verifier,
+            )
+            .map_err(BlockValidationError::Transaction)?;
+    }
 
     let state_root = next_state.state_commitment();
     if state_root != header.state_root() {
