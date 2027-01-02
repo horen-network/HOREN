@@ -1533,11 +1533,11 @@ mod tests {
     #[test]
     fn genesis_builder_binds_founder_coinbase_roots_and_descriptor() {
         let descriptor = GenesisDescriptorV2::new(
-            NetworkId::new([4; 16]),
+            NetworkId::new([1; 16]),
             1_800_000_000,
             PowTarget::new([0xff; 32]),
-            [7; 32],
-            Hash32::new([8; 32]),
+            [4; 32],
+            Hash32::new([5; 32]),
         );
         let founder_coinbase = CoinbaseTransaction::new(
             NetworkId::new([4; 16]),
