@@ -55,6 +55,25 @@ The following projects were reviewed as architectural references for the current
 The HOREN P2P wire envelope is an original implementation in this repository. Its transport integration should use libp2p rather than hand-rolling encryption, peer authentication, NAT traversal, or multiplexing. Any future import must pin immutable upstream revisions, retain all notices, and document exact modified files.
 
 
+
+## Shielded cryptography, note tree and wallet primitives (2027-01-02)
+
+The following released crates are pinned as dependencies rather than copied into HOREN source. They are build-time dependencies; HOREN does not call a remote Zcash service at runtime.
+
+- **orchard 0.17.0** — MIT OR Apache-2.0. Used for the Ironwood V3 bundle, Orchard circuit, proof generation/verification, note encryption/decryption, nullifier derivation and action commitments. HOREN adds its own transaction envelope, HOREN sighash domains, network/Genesis binding, fee policy, parent-anchor rule and branch-local state. Package: https://crates.io/crates/orchard/0.17.0 ; source: https://github.com/zcash/orchard
+- **zcash_primitives 0.32.1** — MIT OR Apache-2.0. Used only for the canonical v6 Orchard bundle component reader/writer. HOREN does not import Zcash transaction consensus or block rules. This release requires Rust 1.91.0. Package: https://crates.io/crates/zcash_primitives/0.32.1
+- **zcash_protocol 0.12.1** — MIT OR Apache-2.0. Supplies the protocol branch identifier and canonical value representation required by the pinned v6 component codec. Package/source: https://crates.io/crates/zcash_protocol/0.12.1 ; https://github.com/zcash/librustzcash
+- **incrementalmerkletree 0.9.2** — MIT OR Apache-2.0. Used for Orchard frontier and membership-path types. HOREN persists its own canonical frontier encoding and ordered note leaves, and reconstructs the frontier on state recovery. Package: https://crates.io/crates/incrementalmerkletree/0.9.2
+
+Architecture research (no source copied):
+- **Zcash librustzcash** — reviewed the separation between shielded protocol primitives, wallet backend, chain scanning and transaction construction. HOREN currently integrates protocol-level note decryption and witness construction but does not yet include a complete wallet backend. https://github.com/zcash/librustzcash
+- **Zcash Foundation Zebra** — reviewed staged validation and chain-state integration; used as a design reference for fail-closed block acceptance. https://github.com/ZcashFoundation/zebra
+- **Monero** — reviewed production privacy and wallet/network metadata threat surfaces. https://github.com/monero-project/monero
+- **Bitcoin Core** — reviewed block sync, chainwork and reorganization architecture. https://github.com/bitcoin/bitcoin
+- **rust-libp2p 0.57.1** — MIT. Used as a released dependency for authenticated transport, peer identity, stream multiplexing and request/response networking. https://github.com/libp2p/rust-libp2p
+
+The Orchard and librustzcash projects explicitly warn that their components remain under active development; their use does not make HOREN independently audited or production safe. The exact crate versions above are pinned in Cargo manifests. A full transitive SBOM and lockfile review must be generated once a Rust toolchain is available.
+
 ## Node runtime integration (2027-01-02)
 
 - **rust-libp2p 0.57.1** (MIT): HOREN uses the released libp2p API for Ed25519 identity protobuf persistence, authenticated Noise/Yamux TCP, QUIC, Tokio Swarm polling, Identify, Ping, Kademlia and signed Gossipsub. The P2P runtime follows the official rust-libp2p ping example and Kademlia Identify-address integration guidance. No third-party Rust source was copied; HOREN calls the published crate API. The exact crate version is pinned in `rust/crates/horen-network/Cargo.toml` and `rust/crates/horen-node/Cargo.toml`.
@@ -125,7 +144,7 @@ The HOREN consensus profile proposal was prepared after reviewing current upstre
 - **Zcash Orchard** — MIT/Apache-2.0 dual-licensed repository. Reviewed shielded Action format and proof verification. HOREN's Orchard adapter is not equivalent to a fully integrated HOREN transaction system. https://github.com/zcash/orchard
 - **Zcash Halo2** — MIT/Apache-2.0 dual-licensed repository. Reviewed proof-system integration requirements. https://github.com/zcash/halo2
 
-No source code, consensus constants, transaction formats, or cryptographic parameters were imported or copied for this research. The monetary values in the consensus profile document are a proposal, not activated network constants. Any future code reuse requires immutable commit pinning, exact file-level license review, retained notices, hashes, modification records, and security review.
+No source code, consensus constants, transaction formats, or cryptographic parameters were imported or copied for this research. The monetary values in the consensus profile document are frozen engineering constants in code, not activated public-network parameters. Any future code reuse requires immutable commit pinning, exact file-level license review, retained notices, hashes, modification records, and security review.
 
 
 ## HOREN v0.1 genesis, monetary profile, Merkle roots and local mining (2027-01-02)
@@ -145,6 +164,6 @@ HOREN v0.1 engineering decisions now implemented in source:
 - Genesis is a deterministic unmined anchor with nonce zero. The v2 Genesis ID is domain-separated BLAKE3 over the descriptor commitment, canonical header, canonical body length and canonical body bytes. Height one is the first RandomX-mined block.
 - Initial PoW target is 2^240 (65,535 expected hashes); RandomX key epoch/delay are 2,048/64 blocks and are defined in the consensus profile crate; the PoW crate re-exports the constants and resolves the key against the candidate branch.
 - The local nonce miner uses the same ProofOfWork interface and target comparison as block validation, with a bounded attempt budget.
-- Transaction Merkle root v2 commits the leaf count. State root v4 uses independent count-committing Merkle sets for nullifiers and output commitments, plus cumulative issuance.
+- Transaction Merkle root v2 commits the leaf count. State root v5 uses count-committing Merkle sets for nullifiers and output commitments, plus the Orchard note-tree root/size and cumulative issuance.
 
 Verification caveat: these changes include authored regression tests, but no Rust compiler/toolchain was available in the execution environment. cargo fmt, cargo check, cargo test, RandomX execution, cross-platform vectors and multi-process network tests have not been run. These changes must not be described as build-verified or public-testnet-ready.
