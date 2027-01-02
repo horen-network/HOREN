@@ -1416,6 +1416,38 @@ mod tests {
     }
 
     #[test]
+    fn v2_context_derivation_uses_the_stored_unmined_genesis_anchor() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ChainStore::open(directory.path().join("chain.redb")).unwrap();
+        let descriptor = GenesisDescriptorV2::new(
+            NetworkId::new([4; 16]), 1_800_000_000, PowTarget::new([0xff; 32]),
+            [7; 32], Hash32::new([8; 32]),
+        );
+        let founder_coinbase = CoinbaseTransaction::new(
+            NetworkId::new([4; 16]), BlockHeight::new(0),
+            vec![Hash32::new([8; 32])], vec![1, 2, 3, 4],
+        ).unwrap();
+        let genesis = build_genesis_v2(
+            &descriptor, founder_coinbase,
+            &AcceptCoinbase { expected: horen_consensus::FOUNDER_ALLOCATION },
+        ).unwrap();
+        let (record, changes) = genesis.into_storage_parts().unwrap();
+        store.initialize_genesis(&record, &changes).unwrap();
+
+        let candidate = BlockHeader::new(
+            descriptor.network_id(), BlockHeight::new(1), genesis.id,
+            descriptor.timestamp() + 120, Hash32::new([9; 32]), Hash32::new([10; 32]),
+            descriptor.initial_target(), 0,
+        );
+        let context = derive_header_context_v2(&store, &candidate, &descriptor, descriptor.timestamp() + 120).unwrap();
+        assert_eq!(context.expected_network, descriptor.network_id());
+        assert_eq!(context.expected_height, BlockHeight::new(1));
+        assert_eq!(context.expected_parent, genesis.id);
+        assert_eq!(context.expected_target, descriptor.initial_target());
+        assert_eq!(context.median_time_past, descriptor.timestamp());
+    }
+
+    #[test]
     fn genesis_builder_binds_founder_coinbase_roots_and_descriptor() {
         let descriptor = GenesisDescriptorV2::new(
             NetworkId::new([4; 16]),
