@@ -65,7 +65,8 @@ fn create_local_testnet(config_path: &Path) -> Result<()> {
     let config1_path = parent.join(config_path.file_name().context("config path needs a filename")?);
     let stem = config1_path.file_stem().and_then(|value| value.to_str()).unwrap_or("horen");
     let config2_path = parent.join(format!("{stem}-node2.toml"));
-    if config1_path.exists() || config2_path.exists() {
+    let marker_path = parent.join(format!(".{stem}.local-testnet-ready"));
+    if config1_path.exists() || config2_path.exists() || marker_path.exists() {
         bail!("local testnet config already exists; choose a fresh --config path or remove the previous local testnet deliberately");
     }
 
@@ -366,11 +367,14 @@ fn create_local_testnet(config_path: &Path) -> Result<()> {
     if !outcome2.activated {
         bail!("locally mined height-two shielded block did not activate");
     }
+    let marker = format!("genesis={genesis_id}\nheight=2\ntip={}\n", outcome2.hash);
+    write_new_file(&marker_path, marker.as_bytes())?;
 
     println!("Local HOREN testnet created with a real Orchard Genesis, two RandomX blocks, and a private transfer in height two.");
     println!("Genesis: {genesis_id}");
     println!("Node 1 config: {}", config1_path.display());
     println!("Node 2 config: {}", config2_path.display());
+    println!("Ready marker: {}", marker_path.display());
     println!("Node 1 peer: {node1_peer}");
     println!("Founder testnet key: {} (testnet only; do not reuse for production)", data1.join("founder-testnet-key.hex").display());
     println!("Start scripts/run-local-testnet.sh to launch both loopback nodes, sync both blocks, and verify Node 2.");
