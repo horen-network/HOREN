@@ -568,6 +568,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn local_testnet_coinbase_proves_and_verifies_real_ironwood_value_conservation() {
+        let amount = Amount::from_units(210_000_000_000_000);
+        let network = NetworkId::new([0x31; 16]);
+        let genesis_commitment = Hash32::new([0x42; 32]);
+        let prover = IronwoodProver::new();
+        let mut rng = rand::rng();
+        let (_testnet_secret, pending, output) =
+            create_local_testnet_founder(&prover, amount, &mut rng).unwrap();
+        assert_eq!(pending.output_commitments(), vec![output]);
+        assert_eq!(pending.value_balance(), -i64::try_from(amount.units()).unwrap());
+
+        let proof_bytes = prover.prove_prepared_coinbase(
+            pending, network, genesis_commitment, BlockHeight::new(0), amount, &mut rng,
+        ).unwrap();
+        let bundle = decode_ironwood_bundle(&proof_bytes).unwrap();
+        assert_eq!(encode_ironwood_bundle(&bundle).unwrap(), proof_bytes);
+        let (nullifiers, outputs) = bundle_public_effects(&bundle);
+        assert!(nullifiers.len() == 1);
+        assert_eq!(outputs, vec![output]);
+
+        let effects = canonical_bundle_effects(&bundle).unwrap();
+        let sighash = coinbase_sighash(
+            network, genesis_commitment, BlockHeight::new(0), amount, &effects,
+        );
+        IronwoodVerifier::new()
+            .verify_coinbase_bundle(&bundle, amount, sighash, &mut rng)
+            .unwrap();
+    }
+
+    #[test]
     fn ironwood_bundle_decoder_fails_closed_on_empty_and_noncanonical_bytes() {
         assert!(matches!(decode_ironwood_bundle(&[]), Err(ShieldedVerifyError::InvalidBundleLength)));
         assert!(decode_ironwood_bundle(&[0u8; 64]).is_err());
