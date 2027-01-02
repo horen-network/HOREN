@@ -743,6 +743,7 @@ where
 pub enum ContextDerivationError {
     Storage,
     InvalidGenesisDescriptor(GenesisDescriptorError),
+    InvalidGenesisDescriptorV2(GenesisDescriptorV2Error),
     InvalidStoredHeader(HeaderDecodeError),
     WrongGenesis,
     InvalidAncestry,
@@ -845,6 +846,113 @@ pub fn derive_header_context(
         median_time_past,
         adjusted_now,
     })
+}
+
+/// Derive branch-local header context for the v0.1 descriptor. The candidate
+/// parent ancestry is read from persistent storage, not the active tip.
+pub fn derive_header_context_v2(
+    store: &ChainStore,
+    candidate: &BlockHeader,
+    genesis: &GenesisDescriptorV2,
+    adjusted_now: u64,
+) -> Result<HeaderContext, ContextDerivationError> {
+    genesis.validate().map_err(ContextDerivationError::InvalidGenesisDescriptorV2)?;
+    let mut cursor = store.get_block(candidate.previous_block())
+        .map_err(|_| ContextDerivationError::Storage)?
+        .ok_or(ContextDerivationError::InvalidAncestry)?;
+    let expected_height = cursor.height.checked_add(1)
+        .ok_or(ContextDerivationError::InvalidAncestry)?;
+    if expected_height != candidate.height().get() {
+        return Err(ContextDerivationError::InvalidAncestry);
+    }
+
+    let mut newest_samples = Vec::with_capacity(DIFFICULTY_WINDOW + 1);
+    let mut newest_timestamps = Vec::with_capacity(MEDIAN_TIME_WINDOW);
+    let mut visited = 0usize;
+    loop {
+        visited = visited.checked_add(1).ok_or(ContextDerivationError::InvalidAncestry)?;
+        if visited > 100_000 {
+            return Err(ContextDerivationError::InvalidAncestry);
+        }
+        let decoded = BlockHeader::decode(&cursor.header)
+            .map_err(ContextDerivationError::InvalidStoredHeader)?;
+        if decoded.network_id() != genesis.network_id()
+            || decoded.height().get() != cursor.height
+            || decoded.previous_block() != cursor.parent.unwrap_or_else(|| Hash32::new([0; 32]))
+        {
+            return Err(ContextDerivationError::InvalidAncestry);
+        }
+        if newest_samples.len() < DIFFICULTY_WINDOW + 1 {
+            newest_samples.push(WorkSample { timestamp: decoded.timestamp(), target: decoded.target() });
+        }
+        if newest_timestamps.len() < MEDIAN_TIME_WINDOW {
+            newest_timestamps.push(decoded.timestamp());
+        }
+        match cursor.parent {
+            Some(parent_hash) => {
+                let parent = store.get_block(parent_hash)
+                    .map_err(|_| ContextDerivationError::Storage)?
+                    .ok_or(ContextDerivationError::InvalidAncestry)?;
+                if parent.height.checked_add(1) != Some(cursor.height) {
+                    return Err(ContextDerivationError::InvalidAncestry);
+                }
+                cursor = parent;
+            }
+            None => {
+                if cursor.height != 0
+                    || decoded.timestamp() != genesis.timestamp()
+                    || decoded.target() != genesis.initial_target()
+                    || cursor.cumulative_work != [0; 32]
+                {
+                    return Err(ContextDerivationError::WrongGenesis);
+                }
+                break;
+            }
+        }
+    }
+
+    newest_samples.reverse();
+    newest_timestamps.sort_unstable();
+    let median_time_past = newest_timestamps[newest_timestamps.len() / 2];
+    let expected_target = if newest_samples.len() == DIFFICULTY_WINDOW + 1 {
+        next_pow_target(&newest_samples).map_err(ContextDerivationError::Difficulty)?
+    } else {
+        genesis.initial_target()
+    };
+    Ok(HeaderContext {
+        expected_network: genesis.network_id(),
+        expected_height: BlockHeight::new(expected_height),
+        expected_parent: candidate.previous_block(),
+        expected_target,
+        median_time_past,
+        adjusted_now,
+    })
+}
+
+/// Preferred v0.1 node-facing acceptance path: derive all contextual rules
+/// from the candidate's actual branch, validate proofs and roots, persist the
+/// block, then atomically activate it only if its cumulative work wins.
+pub fn validate_and_store_block_with_derived_context_v2<P, V, C>(
+    store: &ChainStore,
+    header: &BlockHeader,
+    body: &BlockBody,
+    adjusted_now: u64,
+    genesis: &GenesisDescriptorV2,
+    pow: &P,
+    proof_verifier: &V,
+    coinbase_verifier: &C,
+) -> Result<ChainApplyOutcome, ChainApplyError>
+where
+    P: ProofOfWork,
+    V: ProofVerifier,
+    C: CoinbaseProofVerifier,
+{
+    let context = derive_header_context_v2(store, header, genesis, adjusted_now)
+        .map_err(ChainApplyError::Context)?;
+    validate_and_store_block_with_genesis_v2(
+        store, header, body, context, FUTURE_TIME_LIMIT_SECONDS, genesis,
+        pow, proof_verifier, coinbase_verifier,
+    )
 }
 
 /// Outcome of validating and storing a block against its own parent branch.
@@ -1027,6 +1135,44 @@ where
         )
         .map_err(ChainApplyError::StorageBuild)?;
 
+    let hash = record.hash;
+    store.insert_block(&record, &changes)?;
+    let activated = store.activate_tip(hash)?;
+    Ok(ChainApplyOutcome { hash, activated })
+}
+
+/// Validate and persist a HOREN v0.1 block using the frozen profile and
+/// the actual state/work of its stored parent branch.
+pub fn validate_and_store_block_with_genesis_v2<P, V, C>(
+    store: &ChainStore,
+    header: &BlockHeader,
+    body: &BlockBody,
+    context: HeaderContext,
+    future_drift_seconds: u64,
+    genesis: &GenesisDescriptorV2,
+    pow: &P,
+    proof_verifier: &V,
+    coinbase_verifier: &C,
+) -> Result<ChainApplyOutcome, ChainApplyError>
+where
+    P: ProofOfWork,
+    V: ProofVerifier,
+    C: CoinbaseProofVerifier,
+{
+    let parent = store.get_block(header.previous_block())?
+        .ok_or(ChainApplyError::MissingParent)?;
+    if parent.height.checked_add(1) != Some(header.height().get()) {
+        return Err(ChainApplyError::InvalidParentHeight);
+    }
+    let parent_state = ChainState::from_storage_entries(store.state_entries_at(parent.hash)?)
+        .map_err(ChainApplyError::State)?;
+    let validated = validate_block_with_genesis_v2(
+        header, body, context, future_drift_seconds, &parent_state,
+        genesis, pow, proof_verifier, coinbase_verifier,
+    ).map_err(ChainApplyError::Validation)?;
+    let (record, changes) = validated.into_storage_parts(
+        header, body, Some(parent.hash), parent.cumulative_work,
+    ).map_err(ChainApplyError::StorageBuild)?;
     let hash = record.hash;
     store.insert_block(&record, &changes)?;
     let activated = store.activate_tip(hash)?;
