@@ -283,6 +283,120 @@ impl WalletChainTracker {
         Ok(())
     }
 
+    pub fn encode_checkpoint(&self) -> Result<Vec<u8>, WalletError> {
+        if self.height > MAX_WALLET_JOURNAL_BLOCKS
+            || self.commitments.len() as u64 > MAX_TRACKED_COMMITMENTS
+            || self.journal.len() as u64 != self.height
+        {
+            return Err(WalletError::CheckpointTooLarge);
+        }
+        let commitment_bytes = self.commitments.len().checked_mul(32)
+            .ok_or(WalletError::CheckpointTooLarge)?;
+        let journal_bytes = self.journal.len().checked_mul(80)
+            .ok_or(WalletError::CheckpointTooLarge)?;
+        let total = 97usize.checked_add(commitment_bytes)
+            .and_then(|value| value.checked_add(journal_bytes))
+            .ok_or(WalletError::CheckpointTooLarge)?;
+        if total > MAX_WALLET_CHECKPOINT_BYTES {
+            return Err(WalletError::CheckpointTooLarge);
+        }
+        let mut out = Vec::with_capacity(total);
+        out.extend_from_slice(b"HRNWCP01");
+        out.push(1);
+        out.extend_from_slice(self.genesis_hash.as_bytes());
+        out.extend_from_slice(&self.height.to_le_bytes());
+        out.extend_from_slice(self.tip.as_bytes());
+        out.extend_from_slice(&(self.commitments.len() as u64).to_le_bytes());
+        out.extend_from_slice(&(self.journal.len() as u64).to_le_bytes());
+        for commitment in &self.commitments {
+            out.extend_from_slice(commitment.as_bytes());
+        }
+        for block in &self.journal {
+            out.extend_from_slice(&block.height.to_le_bytes());
+            out.extend_from_slice(block.hash.as_bytes());
+            out.extend_from_slice(block.parent.as_bytes());
+            out.extend_from_slice(&(block.previous_commitment_len as u64).to_le_bytes());
+        }
+        Ok(out)
+    }
+
+    pub fn decode_checkpoint(bytes: &[u8], expected_genesis: Hash32) -> Result<Self, WalletError> {
+        if bytes.len() < 97 || bytes.len() > MAX_WALLET_CHECKPOINT_BYTES
+            || &bytes[..8] != b"HRNWCP01" || bytes[8] != 1
+        {
+            return Err(WalletError::InvalidCheckpoint);
+        }
+        let mut cursor = 9usize;
+        let genesis_hash = read_hash(bytes, &mut cursor)?;
+        if genesis_hash != expected_genesis {
+            return Err(WalletError::WrongGenesis);
+        }
+        let height = read_u64(bytes, &mut cursor)?;
+        let tip = read_hash(bytes, &mut cursor)?;
+        let commitment_count = read_u64(bytes, &mut cursor)?;
+        let journal_count = read_u64(bytes, &mut cursor)?;
+        if height > MAX_WALLET_JOURNAL_BLOCKS
+            || journal_count != height
+            || commitment_count > MAX_TRACKED_COMMITMENTS
+            || commitment_count > (MAX_WALLET_CHECKPOINT_BYTES / 32) as u64
+        {
+            return Err(WalletError::CheckpointTooLarge);
+        }
+        let commitment_bytes = usize::try_from(commitment_count)
+            .ok().and_then(|count| count.checked_mul(32))
+            .ok_or(WalletError::CheckpointTooLarge)?;
+        let journal_bytes = usize::try_from(journal_count)
+            .ok().and_then(|count| count.checked_mul(80))
+            .ok_or(WalletError::CheckpointTooLarge)?;
+        let expected_len = 97usize.checked_add(commitment_bytes)
+            .and_then(|value| value.checked_add(journal_bytes))
+            .ok_or(WalletError::CheckpointTooLarge)?;
+        if bytes.len() != expected_len {
+            return Err(WalletError::InvalidCheckpoint);
+        }
+
+        let mut commitments = Vec::with_capacity(commitment_count as usize);
+        for _ in 0..commitment_count {
+            commitments.push(read_hash(bytes, &mut cursor)?);
+        }
+        let mut journal = Vec::with_capacity(journal_count as usize);
+        let mut parent = genesis_hash;
+        let mut previous_len = 0usize;
+        let mut seen = std::collections::HashSet::with_capacity(journal_count as usize);
+        for index in 0..journal_count {
+            let block_height = read_u64(bytes, &mut cursor)?;
+            let hash = read_hash(bytes, &mut cursor)?;
+            let block_parent = read_hash(bytes, &mut cursor)?;
+            let prior_len = usize::try_from(read_u64(bytes, &mut cursor)?)
+                .map_err(|_| WalletError::InvalidCheckpoint)?;
+            if block_height != index + 1
+                || block_parent != parent
+                || hash == block_parent
+                || !seen.insert(hash)
+                || prior_len < previous_len
+                || prior_len > commitments.len()
+                || (index == 0 && prior_len != 0)
+            {
+                return Err(WalletError::InvalidCheckpoint);
+            }
+            journal.push(AppliedBlock {
+                height: block_height,
+                hash,
+                parent: block_parent,
+                previous_commitment_len: prior_len,
+            });
+            parent = hash;
+            previous_len = prior_len;
+        }
+        if cursor != bytes.len()
+            || (height == 0 && tip != genesis_hash)
+            || (height > 0 && journal.last().map(|block| block.hash) != Some(tip))
+        {
+            return Err(WalletError::InvalidCheckpoint);
+        }
+        Ok(Self { genesis_hash, height, tip, commitments, journal })
+    }
+
     pub fn commitment_at(&self, position: u64) -> Option<Hash32> {
         self.commitments.get(usize::try_from(position).ok()?).copied()
     }
@@ -577,6 +691,20 @@ impl EncryptedMnemonic {
             .map_err(|_| WalletStorageError::InvalidMnemonic)?;
         Ok(normalized)
     }
+}
+
+fn read_u64(bytes: &[u8], cursor: &mut usize) -> Result<u64, WalletError> {
+    let end = cursor.checked_add(8).ok_or(WalletError::InvalidCheckpoint)?;
+    let value = bytes.get(*cursor..end).ok_or(WalletError::InvalidCheckpoint)?;
+    *cursor = end;
+    Ok(u64::from_le_bytes(value.try_into().map_err(|_| WalletError::InvalidCheckpoint)?))
+}
+
+fn read_hash(bytes: &[u8], cursor: &mut usize) -> Result<Hash32, WalletError> {
+    let end = cursor.checked_add(32).ok_or(WalletError::InvalidCheckpoint)?;
+    let value = bytes.get(*cursor..end).ok_or(WalletError::InvalidCheckpoint)?;
+    *cursor = end;
+    Ok(Hash32::new(value.try_into().map_err(|_| WalletError::InvalidCheckpoint)?))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
