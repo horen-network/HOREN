@@ -1171,6 +1171,23 @@ mod tests {
     }
 
     #[test]
+    fn genesis_v2_issues_fixed_ten_percent_founder_allocation_without_vesting() {
+        let descriptor = GenesisDescriptorV2::new(
+            NetworkId::new([4; 16]),
+            1_800_000_000,
+            PowTarget::new([0xff; 32]),
+            [7; 32],
+            Hash32::new([8; 32]),
+        );
+        let state = initialize_genesis_state_v2(&descriptor).unwrap();
+        assert_eq!(state.total_issued(), horen_consensus::FOUNDER_ALLOCATION);
+        assert!(state.contains_output_commitment(&Hash32::new([8; 32])));
+        assert_eq!(state.state_commitment(), ChainState::from_storage_entries(
+            state.storage_entries()
+        ).unwrap().state_commitment());
+    }
+
+    #[test]
     fn genesis_state_creates_founder_allocation_once_and_binds_shielded_output() {
         let descriptor = genesis_descriptor(250);
         let state = initialize_genesis_state(&descriptor).unwrap();
