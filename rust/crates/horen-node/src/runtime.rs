@@ -120,24 +120,10 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
                         info!(%peer_id, ?endpoint, "peer connection established");
                         if peers_requested.insert(peer_id.clone()) {
-                            match build_locator(&chain_store, network.genesis_hash()) {
-                                Ok(locator) => {
-                                    let request = GetHeadersRequest {
-                                        locator,
-                                        stop_hash: Hash32::new([0; 32]),
-                                    };
-                                    match request.encode()
-                                        .and_then(|payload| Frame::new(MessageKind::GetHeaders, payload).map_err(|_| horen_network::WireMessageError::InvalidLength))
-                                        .and_then(|frame| frame.encode(&network).map_err(|_| horen_network::WireMessageError::InvalidLength))
-                                    {
-                                        Ok(bytes) => {
-                                            swarm.behaviour_mut().sync.send_request(&peer_id, bytes);
-                                            debug!(%peer_id, "requested canonical headers from peer");
-                                        }
-                                        Err(error) => warn!(%peer_id, ?error, "could not encode initial headers request"),
-                                    }
-                                }
-                                Err(error) => warn!(%peer_id, %error, "could not build local chain locator"),
+                            if let Err(error) = send_headers_request(
+                                &mut swarm, &chain_store, &network, &peer_id, None,
+                            ) {
+                                warn!(%peer_id, %error, "could not request initial headers");
                             }
                         }
                     }
@@ -145,6 +131,10 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                         debug!(%peer_id, ?cause, "peer connection closed");
                         if num_established == 0 {
                             peers_requested.remove(&peer_id);
+                            pending_headers.remove(&peer_id);
+                            inflight_blocks.remove(&peer_id);
+                            more_headers.remove(&peer_id);
+                            last_sync_hash.remove(&peer_id);
                         }
                     }
                     SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
