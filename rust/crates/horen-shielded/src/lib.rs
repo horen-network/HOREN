@@ -815,7 +815,7 @@ mod tests {
                 orchard::note::ExtractedNoteCommitment::from_bytes(commitment.as_bytes()),
             ).unwrap();
             assert_eq!(witness.position(), index as u32);
-            assert_eq!(witness.root(leaf).to_bytes().as_slice(), expected_root.as_bytes());
+            assert_eq!(witness.root(leaf).to_bytes(), *expected_root.as_bytes());
             assert!(orchard_tree_witness(&commitments, commitments.len() as u64).is_err());
         }
         assert_eq!(orchard_tree_root(&frontier).unwrap(), expected_root);
