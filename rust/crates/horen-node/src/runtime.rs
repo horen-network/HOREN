@@ -344,6 +344,9 @@ pub fn verify_chain(config: NodeConfig) -> Result<()> {
         .map_err(|error| anyhow::anyhow!("cannot initialize Ironwood verifier: {error:?}"))?;
     let store = ChainStore::open(config.data_dir.join("chain.redb"))?;
     let tip = store.tip()?.context("chain database has no initialized Genesis")?;
+    if store.canonical_hash(tip.height)? != Some(tip.hash) {
+        bail!("stored tip does not match the canonical height index");
+    }
     let stored_genesis_hash = store.canonical_hash(0)?
         .context("canonical chain has no Genesis index")?;
     if stored_genesis_hash != network.genesis_hash() {
@@ -369,6 +372,19 @@ pub fn verify_chain(config: NodeConfig) -> Result<()> {
             .with_context(|| format!("non-genesis block at height {height} has no parent"))?;
         if store.canonical_hash(height - 1)? != Some(parent_hash) {
             bail!("canonical parent index mismatch at height {height}");
+        }
+        let parent_record = store.get_block(parent_hash)?
+            .with_context(|| format!("canonical parent record missing at height {height}"))?;
+        let parent_work = ChainWork::from_be_bytes(parent_record.cumulative_work);
+        let block_work = ChainWork::from_block_target(
+            BlockHeader::decode(&record.header)
+                .map_err(|error| anyhow::anyhow!("invalid stored header at height {height}: {error:?}"))?
+                .target(),
+        ).map_err(|error| anyhow::anyhow!("invalid block target at height {height}: {error:?}"))?;
+        let expected_work = parent_work.checked_add(block_work)
+            .map_err(|error| anyhow::anyhow!("cumulative work overflow at height {height}: {error:?}"))?;
+        if expected_work.to_big_endian() != record.cumulative_work {
+            bail!("stored cumulative work mismatch at height {height}");
         }
         let header = BlockHeader::decode(&record.header)
             .map_err(|error| anyhow::anyhow!("invalid stored header at height {height}: {error:?}"))?;
