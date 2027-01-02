@@ -2336,6 +2336,7 @@ mod tests {
         ).unwrap().unwrap();
         let bundle = decode_ironwood_bundle(&proof_bytes).unwrap();
         let (nullifiers, outputs) = bundle_public_effects(&bundle);
+        let expected_tree_size = 1 + outputs.len() as u64;
         assert!(nullifiers.contains(&note_nullifier));
         let transaction = ShieldedTransaction::new(
             network,
@@ -2360,7 +2361,7 @@ mod tests {
         state.apply_transaction(
             &transaction, network, BlockHeight::new(1), parent_anchor, &verifier,
         ).unwrap();
-        assert_eq!(state.orchard_tree_size(), 2);
+        assert_eq!(state.orchard_tree_size(), expected_tree_size);
         assert!(state.contains_nullifier(&note_nullifier));
         assert_eq!(
             state.apply_transaction(
