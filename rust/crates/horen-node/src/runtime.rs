@@ -349,7 +349,7 @@ use horen_network::HorenBehaviourEvent;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use horen_network::{Frame, HeaderBatch, NetworkConfig, MAX_FRAME_PAYLOAD_BYTES};
+    use horen_network::MAX_FRAME_PAYLOAD_BYTES;
     use horen_primitives::NetworkId;
 
     fn network() -> NetworkConfig {
