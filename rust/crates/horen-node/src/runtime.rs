@@ -3,25 +3,41 @@
 use crate::{config::NodeConfig, identity};
 use anyhow::{Context, Result, bail};
 use futures::StreamExt;
-use horen_consensus::BlockHeader;
+use horen_consensus::{
+    validate_header_hash, BlockHeader, GenesisDescriptorV2, FUTURE_TIME_LIMIT_SECONDS,
+};
+use horen_pow::{randomx_key_block_height, resolve_randomx_key, RandomXEngine};
+use horen_validation::{
+    derive_header_context_v2, validate_and_store_block_with_derived_context_v2,
+    IronwoodConsensusVerifier,
+};
 use horen_network::{
     BlockMessage, Frame, GetBlockRequest, GetHeadersRequest, HeaderBatch, HorenTopics,
-    MessageKind, NetworkConfig, RejectMessage, MAX_HEADERS_PER_MESSAGE, MAX_LOCATOR_ITEMS,
-    build_swarm,
+    HorenBehaviour, MessageKind, NetworkConfig, RejectMessage, MAX_HEADERS_PER_MESSAGE,
+    MAX_LOCATOR_ITEMS, build_swarm,
 };
 use horen_primitives::Hash32;
 use horen_storage::ChainStore;
 use libp2p::{
     gossipsub, identify,
     request_response::{self, Message as RequestResponseMessage},
-    swarm::SwarmEvent,
+    swarm::{Swarm, SwarmEvent},
     Multiaddr, PeerId,
 };
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    time::{SystemTime, UNIX_EPOCH},
+};
 use tracing::{debug, info, warn};
 
 pub async fn run(config: NodeConfig) -> Result<()> {
     let network: NetworkConfig = config.validate()?;
+    let descriptor_bytes = hex::decode(&config.genesis_descriptor)
+        .context("configured Genesis descriptor is not hexadecimal")?;
+    let genesis = GenesisDescriptorV2::decode(&descriptor_bytes)
+        .map_err(|error| anyhow::anyhow!("configured Genesis descriptor is invalid: {error:?}"))?;
+    let shielded_verifier = IronwoodConsensusVerifier::new(&genesis)
+        .map_err(|error| anyhow::anyhow!("cannot initialize Ironwood consensus verifier: {error:?}"))?;
     let identity = identity::load_or_create(&config.data_dir)?;
     let peer_id = identity.public().to_peer_id();
     let chain_path = config.data_dir.join("chain.redb");
@@ -88,6 +104,11 @@ pub async fn run(config: NodeConfig) -> Result<()> {
     );
 
     let mut peers_requested = HashSet::<PeerId>::new();
+    let mut pending_headers = HashMap::<PeerId, VecDeque<BlockHeader>>::new();
+    let mut inflight_blocks = HashMap::<PeerId, Hash32>::new();
+    let mut more_headers = HashSet::<PeerId>::new();
+    let mut last_sync_hash = HashMap::<PeerId, Hash32>::new();
+    let mut randomx_engines = HashMap::<[u8; 32], RandomXEngine>::new();
 
     loop {
         tokio::select! {
