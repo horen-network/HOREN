@@ -7,6 +7,7 @@ CONFIG_DIR="$(dirname "$CONFIG1")"
 CONFIG_NAME="$(basename "$CONFIG1")"
 CONFIG_STEM="${CONFIG_NAME%.*}"
 CONFIG2="$CONFIG_DIR/$CONFIG_STEM-node2.toml"
+MARKER="$CONFIG_DIR/.$CONFIG_STEM.local-testnet-ready"
 LOG1="$CONFIG_DIR/horen-node1.log"
 LOG2="$CONFIG_DIR/horen-node2.log"
 BIN="$ROOT/rust/target/debug/horend"
@@ -17,6 +18,10 @@ if [[ ! -f "$CONFIG1" && ! -f "$CONFIG2" ]]; then
   "$BIN" --create-local-testnet --config "$CONFIG1"
 elif [[ ! -f "$CONFIG1" || ! -f "$CONFIG2" ]]; then
   echo "Only one local node config exists; refusing to guess or overwrite. Inspect $CONFIG1 and $CONFIG2."
+  exit 1
+fi
+if [[ ! -f "$MARKER" ]]; then
+  echo "Local testnet generation did not finish successfully. Refusing to start partial databases; inspect the config and data directories."
   exit 1
 fi
 
