@@ -12,7 +12,7 @@ use orchard::{
     bundle::{Authorization, Authorized, BatchError, BatchValidator, Bundle, BundleVersion, Flags, TxVersion},
     builder::{BuildError, Builder, BundleType, InProgress, Unproven, Unauthorized},
     circuit::{OrchardCircuitVersion, ProvingKey, VerifyingKey},
-    keys::SpendAuthorizingKey,
+    keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
     tree::Anchor,
     note::NoteVersion,
     value::NoteValue,
@@ -194,6 +194,37 @@ pub fn new_ironwood_transaction_builder(anchor: Anchor) -> Result<Builder, Build
 /// coinbase bundles. The caller must add at least one real output.
 pub fn new_ironwood_coinbase_builder(anchor: Anchor) -> Result<Builder, BuildError> {
     Builder::new(BundleType::Coinbase, bundle_version(), coinbase_flags(), anchor)
+}
+
+/// Generate a fresh local-only testnet founder key and prepare its real
+/// Ironwood coinbase output. This must never be used for a public/mainnet
+/// founder allocation; it intentionally creates a disposable test key.
+pub fn create_local_testnet_founder<R: rand::Rng + rand::CryptoRng>(
+    prover: &IronwoodProver,
+    amount: Amount,
+    mut rng: R,
+) -> Result<([u8; 32], PendingIronwoodCoinbase, Hash32), ShieldedProverError> {
+    let (secret_key, spending_key) = loop {
+        let mut candidate = [0u8; 32];
+        rng.fill(&mut candidate);
+        if let Some(key) = Option::<SpendingKey>::from(SpendingKey::from_bytes(candidate)) {
+            break (candidate, key);
+        }
+    };
+    let viewing_key: FullViewingKey = (&spending_key).into();
+    let address = viewing_key.address_at(0u32, Scope::External);
+    let mut builder = new_ironwood_coinbase_builder(Anchor::empty_tree())
+        .map_err(|error| ShieldedProverError::Build(format!("{error:?}")))?;
+    builder.add_output(None, address, note_value_from_amount(amount)
+        .map_err(ShieldedProverError::Verification)?, [0u8; 512])
+        .map_err(|error| ShieldedProverError::Build(format!("{error:?}")))?;
+    let pending = prover.prepare_coinbase(builder, &mut rng)?;
+    let pending = pending.ok_or(ShieldedProverError::InvalidCoinbaseBuilder)?;
+    let outputs = pending.output_commitments();
+    if outputs.len() != 1 {
+        return Err(ShieldedProverError::InvalidCoinbaseBuilder);
+    }
+    Ok((secret_key, pending, outputs[0]))
 }
 
 /// An output-only coinbase bundle after action construction but before
