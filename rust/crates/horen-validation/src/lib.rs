@@ -10,7 +10,8 @@
 use blake3::Hasher;
 use horen_consensus::{
     next_pow_target, validate_header_hash, BlockHeader, ChainWork, DifficultyError,
-    GenesisDescriptor, GenesisDescriptorError, GenesisDescriptorV2, GenesisDescriptorV2Error,\n    HeaderContext, HeaderDecodeError, HeaderError,
+    GenesisDescriptor, GenesisDescriptorError, GenesisDescriptorV2, GenesisDescriptorV2Error,
+    HeaderContext, HeaderDecodeError, HeaderError,
     ProofOfWork, WorkSample, DIFFICULTY_WINDOW, FUTURE_TIME_LIMIT_SECONDS,
     MEDIAN_TIME_WINDOW, WorkError, HOREN_MONETARY_PARAMETERS,
 };
@@ -144,7 +145,7 @@ impl BlockBody {
 
     pub fn transaction_root(&self) -> Result<Hash32, BodyError> {
         let leaf_count = self.transactions.len()
-            .checked_add(usize::from(self.coinbase.is_some()))
+            .checked_add(if self.coinbase.is_some() { 1 } else { 0 })
             .ok_or(BodyError::TooManyTransactions)?;
         let mut level: Vec<[u8; 32]> = Vec::with_capacity(leaf_count);
 
