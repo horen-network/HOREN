@@ -814,14 +814,11 @@ mod tests {
             Err(StateDecodeError::InvalidOrchardFrontier),
         );
     }
-}
-
-    use super::*;
 
     struct AcceptProofs;
 
     impl ProofVerifier for AcceptProofs {
-        fn verify(&self, _: &ShieldedTransaction) -> bool {
+        fn verify(&self, _: &ShieldedTransaction, _: Hash32) -> bool {
             true
         }
     }
@@ -1047,7 +1044,7 @@ mod tests {
 
         let replay = test_transaction(network, 1, 3);
         assert_eq!(
-            state.apply_transaction(&replay, network, BlockHeight::new(10), &AcceptProofs),
+            state.apply_transaction(&replay, network, BlockHeight::new(10), ChainState::default().orchard_anchor(), &AcceptProofs),
             Err(ApplyError::AlreadySpent)
         );
         assert!(!state.contains_output_commitment(&Hash32::new([3; 32])));
@@ -1064,6 +1061,7 @@ mod tests {
                 &test_transaction(network, 1, 2),
                 other_network,
                 BlockHeight::new(10),
+                ChainState::default().orchard_anchor(),
                 &AcceptProofs
             ),
             Err(ApplyError::WrongNetwork)
@@ -1082,6 +1080,7 @@ mod tests {
                 &test_transaction(network, 1, 2),
                 network,
                 BlockHeight::new(10),
+                ChainState::default().orchard_anchor(),
                 &RejectProofs
             ),
             Err(ApplyError::InvalidProof)
@@ -1104,8 +1103,8 @@ mod tests {
             vec![Hash32::new([3; 32])], vec![Hash32::new([4; 32])], vec![1],
         ).unwrap();
 
-        state.apply_transaction(&first, network, BlockHeight::new(10), &AcceptProofs).unwrap();
-        state.apply_transaction(&second, network, BlockHeight::new(10), &AcceptProofs).unwrap();
+        state.apply_transaction(&first, network, BlockHeight::new(10), ChainState::default().orchard_anchor(), &AcceptProofs).unwrap();
+        state.apply_transaction(&second, network, BlockHeight::new(10), ChainState::default().orchard_anchor(), &AcceptProofs).unwrap();
 
         assert!(state.contains_nullifier(&Hash32::new([1; 32])));
         assert!(state.contains_nullifier(&Hash32::new([3; 32])));
