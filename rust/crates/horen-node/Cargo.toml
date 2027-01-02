@@ -18,7 +18,8 @@ hex = "0.4"
 horen-network = { path = "../horen-network" }
 horen-consensus = { path = "../horen-consensus" }
 horen-primitives = { path = "../horen-primitives" }
-libp2p = { version = "=0.57.1", default-features = false, features = ["tokio", "tcp", "quic", "noise", "yamux", "gossipsub", "identify", "ping", "kad", "macros", "ed25519"] }
+horen-storage = { path = "../horen-storage" }
+libp2p = { version = "=0.57.1", default-features = false, features = ["tokio", "tcp", "quic", "noise", "yamux", "gossipsub", "identify", "ping", "kad", "request-response", "macros", "ed25519"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
 toml = "0.8"
