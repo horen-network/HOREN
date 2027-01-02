@@ -8,7 +8,7 @@ use horen_consensus::{
 };
 use horen_pow::{randomx_key_block_height, resolve_randomx_key, RandomXEngine};
 use horen_validation::{
-    derive_header_context_v2, validate_and_store_block_with_derived_context_v2,
+    build_genesis_v2, derive_header_context_v2, validate_and_store_block_with_derived_context_v2,
     validate_block_with_genesis_v2, BlockBody, IronwoodConsensusVerifier,
 };
 use horen_protocol::ChainState;
@@ -91,7 +91,29 @@ pub async fn run(config: NodeConfig) -> Result<()> {
             {
                 bail!("stored Genesis record does not match the configured v2 anchor");
             }
-            info!(height = tip.height, hash = %hex::encode(tip.hash.as_bytes()), "local canonical chain loaded");
+            let genesis_body = BlockBody::decode(&configured_body)
+                .map_err(|error| anyhow::anyhow!("configured Genesis body is invalid: {error:?}"))?;
+            let founder_coinbase = genesis_body.coinbase()
+                .context("configured Genesis body has no founder coinbase")?
+                .to_owned();
+            let expected_genesis = build_genesis_v2(&genesis, founder_coinbase, &shielded_verifier)
+                .map_err(|error| anyhow::anyhow!("configured Genesis proof verification failed: {error:?}"))?;
+            let stored_genesis_state = ChainState::from_storage_entries(
+                chain_store.state_entries_at(local_genesis)?,
+            ).map_err(|error| anyhow::anyhow!("stored Genesis state is invalid: {error:?}"))?;
+            if stored_genesis_state != expected_genesis.state {
+                bail!("stored Genesis state does not match the proof-verified descriptor and founder output");
+            }
+            let tip_record = chain_store.get_block(tip.hash)?
+                .context("canonical tip block record is missing")?;
+            let tip_header = BlockHeader::decode(&tip_record.header)
+                .map_err(|error| anyhow::anyhow!("canonical tip header is invalid: {error:?}"))?;
+            let tip_state = ChainState::from_storage_entries(chain_store.state_entries_at(tip.hash)?)
+                .map_err(|error| anyhow::anyhow!("canonical tip state is invalid: {error:?}"))?;
+            if tip_state.state_commitment() != tip_header.state_root() {
+                bail!("canonical tip state does not match its committed state root");
+            }
+            info!(height = tip.height, hash = %hex::encode(tip.hash.as_bytes()), "local canonical chain loaded and state roots verified");
         }
         None => bail!("chain database is empty; a proof-verified Genesis v2 record must be initialized before the node can start"),
     }
