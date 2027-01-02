@@ -17,7 +17,7 @@ const CONFIG_TEMPLATE: &str = r#"# HOREN node configuration.
 network_id = ""
 magic = ""
 genesis_hash = ""
-# Canonical GenesisDescriptorV2::encode() bytes (122 bytes), hexadecimal.
+# Canonical GenesisDescriptorV2::encode() bytes (124 bytes), hexadecimal.
 genesis_descriptor = ""
 protocol_version = 1
 
