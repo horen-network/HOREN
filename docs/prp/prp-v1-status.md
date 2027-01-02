@@ -5,7 +5,10 @@ The `horen-prp` crate contains the first deterministic research implementation:
 - drand 0.8.0 verification against an out-of-band pinned chain hash.
 - Exact committed beacon-round verification; a missing round is not silently
   replaced with a later round.
-- BBS+ per-verifier pseudonym proof verification using affinidi-bbs 0.5.0.
+- BBS+ blind credential issuance, holder finalization and per-verifier
+  pseudonym proof verification using affinidi-bbs 0.5.0.
+- Deterministic issuer-key/epoch-specific nym entropy binds repeat presentations
+  by the same holder secret within an epoch and changes pseudonyms across epochs.
 - Credential presentations reveal only an eligibility marker, epoch and an
   opaque payout commitment; the holder nym secret and payout receiver remain
   hidden.
@@ -16,8 +19,11 @@ The `horen-prp` crate contains the first deterministic research implementation:
 
 ## Unresolved security requirements
 
-- Issuer governance and uniqueness are not decentralized. A single issuer can
-  issue multiple credentials; BBS+ does not itself solve Sybil resistance.
+- Issuer governance and uniqueness are not decentralized. A holder can
+  generate multiple independent nym secrets, and a single issuer key can issue
+  multiple credentials. A separately governed identity/uniqueness process and
+  threshold issuer design are still required; BBS+ does not itself solve Sybil
+  resistance.
 - A threshold/decentralized issuer key protocol and credential revocation are
   absent.
 - The caller-supplied pool balance is not proven to be reserved in consensus.
