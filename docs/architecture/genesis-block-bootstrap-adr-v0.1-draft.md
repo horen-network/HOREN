@@ -1,5 +1,7 @@
 # HOREN Genesis Block and Bootstrap — ADR Draft v0.1
 
+> **Superseded for Genesis v0.1 implementation:** This earlier draft predates the frozen engineering profile and still mentions founder vesting. HOREN v0.1 uses the vesting-free 124-byte GenesisDescriptorV2, a deterministic unmined height-zero anchor, and the Genesis ID defined in [Consensus Profile v0.1](../consensus/consensus-profile-v0.1-proposal.md). Founder allocation is 10% and immediately spendable. Use the v2 code/specification for current implementation work; this ADR remains historical design context.
+
 **Status:** design draft; not an approved consensus specification.  
 **Workstream:** NR-4.1 / NR-4.2.  
 **Normative effect:** none. This document does not authorize a genesis profile, network launch, or consensus change.
