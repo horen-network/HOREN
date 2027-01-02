@@ -471,6 +471,11 @@ impl ChainState {
         &self.note_commitments
     }
 
+    /// Read-only access to the branch-local spent-nullifier set for mempool admission.
+    pub fn spent_nullifiers(&self) -> &HashSet<Hash32> {
+        &self.spent_nullifiers
+    }
+
     pub fn note_position(&self, commitment: &Hash32) -> Option<u64> {
         self.note_commitments.iter().position(|item| item == commitment).map(|index| index as u64)
     }
