@@ -117,6 +117,7 @@ fn create_local_testnet(config_path: &Path) -> Result<()> {
         .map_err(|error| anyhow::anyhow!("cannot initialize local Ironwood verifier: {error:?}"))?;
     let genesis = build_genesis_v2(&descriptor, founder_coinbase, &verifier)
         .map_err(|error| anyhow::anyhow!("local Genesis proof verification failed: {error:?}"))?;
+    drop(verifier);
     let genesis_id = genesis.id;
     let genesis_state = genesis.state.clone();
     let descriptor_hex = hex::encode(descriptor.encode()
@@ -285,13 +286,6 @@ fn create_local_testnet(config_path: &Path) -> Result<()> {
         .map_err(|error| anyhow::anyhow!("height-two issuance rejected: {error:?}"))?;
     state_after_block2.apply_coinbase_outputs(&[reward_commitment2])
         .map_err(|error| anyhow::anyhow!("height-two miner output rejected: {error:?}"))?;
-    state_after_block2.apply_transaction(
-        &private_transaction,
-        network_id,
-        BlockHeight::new(2),
-        state_after_block1.orchard_anchor(),
-        &verifier,
-    ).map_err(|error| anyhow::anyhow!("local private transaction state transition rejected: {error:?}"))?;
 
     let header1 = BlockHeader::new(
         network_id,
@@ -306,10 +300,18 @@ fn create_local_testnet(config_path: &Path) -> Result<()> {
     let header2_timestamp = timestamp.saturating_add(240);
     let body2_root = body2.transaction_root()
         .map_err(|error| anyhow::anyhow!("cannot compute height-two transaction root: {error:?}"))?;
-    let state2_root = state_after_block2.state_commitment();
-
-    // Release the large proving key before initializing the memory-heavy RandomX VM.
+    // Release the proving key before rebuilding the verifier and RandomX VM.
     drop(prover);
+    let verifier = IronwoodConsensusVerifier::new(&descriptor)
+        .map_err(|error| anyhow::anyhow!("cannot initialize local Ironwood verifier after proving: {error:?}"))?;
+    state_after_block2.apply_transaction(
+        &private_transaction,
+        network_id,
+        BlockHeight::new(2),
+        state_after_block1.orchard_anchor(),
+        &verifier,
+    ).map_err(|error| anyhow::anyhow!("local private transaction state transition rejected: {error:?}"))?;
+    let state2_root = state_after_block2.state_commitment();
     println!("Mining two RandomX blocks; height two contains a real Orchard private transfer...");
     let pow = RandomXEngine::new(&bootstrap_key)
         .map_err(|error| anyhow::anyhow!("cannot initialize local RandomX engine: {error:?}"))?;
