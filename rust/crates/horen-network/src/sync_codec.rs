@@ -6,9 +6,7 @@
 //! only a four-byte little-endian transport length and never interprets a
 //! request as validated chain data.
 
-use futures::{
-    AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
-};
+use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use libp2p::{
     request_response,
     swarm::StreamProtocol,
