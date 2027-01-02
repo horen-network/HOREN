@@ -96,7 +96,7 @@ The NR-3 sync transport and serving path were designed after reviewing these ind
 - **ParityTech Substrate / Polkadot SDK sc_network** — the client/network components are GPL-3.0-or-later WITH Classpath-exception-2.0; Substrate primitives and utilities are separately Apache-2.0. Documentation reviewed as an architecture reference only. Its chain-scoped /sync/2 request-response protocol separates block requests/responses from transaction notifications and gossip. The docs explicitly describe the networking API as unstable; HOREN does not import Substrate source or SCALE message definitions. Reference: https://paritytech.github.io/substrate/master/sc_network/index.html
 - **Paradigm Reth** — Apache-2.0 OR MIT. Reviewed as a modular execution/networking architecture reference; no code imported for NR-3. Reference: https://github.com/paradigmxyz/reth
 
-NR-3 implementation boundary: the node sends a bounded initial header-locator request on peer connection and can serve canonical headers and canonical stored blocks from ChainStore. Responses are decoded structurally but are not accepted into chain state. Header ancestry/RandomX validation, block download scheduling, body/transaction/state validation, atomic insertion/reorganization, and genesis bootstrap remain subsequent work. The custom substream codec rejects lengths outside the HOREN frame bound before allocating the payload buffer, rejects trailing bytes, and caps concurrent sync streams at 16. The sync protocol name includes both network ID and configured genesis hash. No third-party source files were copied.
+Historical NR-3 boundary (superseded by the node sync integration recorded below): at that earlier commit, responses were decoded but not accepted into chain state. The bounded codec still rejects oversized lengths before allocation, rejects trailing bytes, caps concurrent streams at 16, and namespaces the sync protocol by network ID and Genesis hash. No third-party source files were copied.
 
 
 ## Genesis construction and database-bootstrap research (2027-01-02)
@@ -141,7 +141,7 @@ The HOREN consensus profile proposal was prepared after reviewing current upstre
 - **Monero** — BSD-3-Clause. Reviewed RandomX integration, branch-aware chain validation, emission and transaction privacy engineering. https://github.com/monero-project/monero
 - **Tari** — BSD-3-Clause. Reviewed modular Rust base-node/wallet/miner separation, RandomX mining and LWMA operation. The Tari mining RFC describes a 90-block LWMA window in its own multi-PoW profile; HOREN does not adopt Tari's constants. https://github.com/tari-project/tari ; https://rfc.tari.com/RFC-0131_Mining
 - **Zcash Foundation Zebra** — repository includes Apache-2.0 and MIT licensed components. Reviewed staged structural, semantic and contextual block validation, persistent chain state, and competing-chain handling. https://github.com/ZcashFoundation/zebra
-- **Zcash Orchard** — MIT/Apache-2.0 dual-licensed repository. Reviewed shielded Action format and proof verification. HOREN's Orchard adapter is not equivalent to a fully integrated HOREN transaction system. https://github.com/zcash/orchard
+- **Zcash Orchard** — MIT/Apache-2.0 dual-licensed repository. Reviewed shielded Action format and proof verification. HOREN now integrates the pinned Orchard circuit and bundle codec into its envelope and consensus state, but it is not an audited or complete user wallet. https://github.com/zcash/orchard
 - **Zcash Halo2** — MIT/Apache-2.0 dual-licensed repository. Reviewed proof-system integration requirements. https://github.com/zcash/halo2
 
 No source code, consensus constants, transaction formats, or cryptographic parameters were imported or copied for this research. The monetary values in the consensus profile document are frozen engineering constants in code, not activated public-network parameters. Any future code reuse requires immutable commit pinning, exact file-level license review, retained notices, hashes, modification records, and security review.
@@ -167,3 +167,18 @@ HOREN v0.1 engineering decisions now implemented in source:
 - Transaction Merkle root v2 commits the leaf count. State root v5 uses count-committing Merkle sets for nullifiers and output commitments, plus the Orchard note-tree root/size and cumulative issuance.
 
 Verification caveat: these changes include authored regression tests, but no Rust compiler/toolchain was available in the execution environment. cargo fmt, cargo check, cargo test, RandomX execution, cross-platform vectors and multi-process network tests have not been run. These changes must not be described as build-verified or public-testnet-ready.
+
+
+
+## Node sync, branch activation and local two-node testnet (2027-01-02)
+
+Architecture references reviewed for this integration:
+- **rust-libp2p 0.57.1** — MIT. Authenticated peer transport, request-response substreams and peer identity. https://github.com/libp2p/rust-libp2p
+- **Bitcoin Core** — MIT. Headers-first synchronization, locator semantics and cumulative-work chain selection. https://github.com/bitcoin/bitcoin
+- **Zcash Foundation Zebra** — Apache-2.0/MIT components. Staged header/body validation, branch-local state and reorganization handling. https://github.com/ZcashFoundation/zebra
+
+The node runtime now validates received headers against the candidate branch, resolves the branch-specific RandomX key, requests the matching body, verifies the complete block including Orchard coinbase proof and state root, persists it, and activates only strictly greater-work branches. The offline `--verify-chain` command rechecks canonical headers, RandomX, difficulty, shielded proofs, branch state and cumulative work.
+
+The `--create-local-testnet` command generates a disposable network identity, a real local Orchard founder key/proof, two independent node configs and databases, and a real RandomX-mined height-one block. `scripts/run-local-testnet.sh` starts both loopback nodes, waits for node 2 to accept the block, stops the processes, and runs full chain verification against node 2. The generated key is testnet-only and is written with restrictive file permissions.
+
+This workflow and its tests are implemented in source but were not executed in this environment: cargo/rustc are unavailable. Do not claim compilation, real multi-process synchronization, or proof test success until the script and test suite are run on a supported Rust toolchain.
