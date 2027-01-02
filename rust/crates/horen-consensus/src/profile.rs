@@ -22,7 +22,7 @@ pub const MINING_ISSUANCE_TERMINAL_HEIGHT: u64 = 10_334_401;
 pub const MAXIMUM_SUPPLY: Amount =
     Amount::from_units(MAXIMUM_SUPPLY_HOREN * ATOMIC_UNITS_PER_HOREN);
 pub const FOUNDER_ALLOCATION: Amount =
-    Amount::from_units(MAXIMUM_SUPPLY.units() / 10);
+    Amount::from_units(MAXIMUM_SUPPLY.units() * FOUNDER_ALLOCATION_BASIS_POINTS as u128 / 10_000);
 pub const MINING_BUDGET: Amount =
     Amount::from_units(MAXIMUM_SUPPLY.units() - FOUNDER_ALLOCATION.units());
 pub const INITIAL_MINER_SUBSIDY: Amount =
