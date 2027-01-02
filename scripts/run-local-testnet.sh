@@ -13,14 +13,21 @@ BIN="$ROOT/rust/target/debug/horend"
 
 cd "$ROOT"
 cargo build --manifest-path "$ROOT/rust/Cargo.toml" -p horen-node
-if [[ ! -f "$CONFIG1" ]]; then
+if [[ ! -f "$CONFIG1" && ! -f "$CONFIG2" ]]; then
   "$BIN" --create-local-testnet --config "$CONFIG1"
+elif [[ ! -f "$CONFIG1" || ! -f "$CONFIG2" ]]; then
+  echo "Only one local node config exists; refusing to guess or overwrite. Inspect $CONFIG1 and $CONFIG2."
+  exit 1
 fi
 
 "$BIN" --config "$CONFIG1" >"$LOG1" 2>&1 &
 PID1=$!
 for _ in $(seq 1 120); do
   if grep -q "listening" "$LOG1"; then break; fi
+  if ! kill -0 "$PID1" 2>/dev/null; then
+    echo "Node 1 exited before listening. Inspect $LOG1"
+    exit 1
+  fi
   sleep 1
 done
 "$BIN" --config "$CONFIG2" >"$LOG2" 2>&1 &
