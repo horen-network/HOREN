@@ -1963,7 +1963,7 @@ mod tests {
         ).unwrap();
         let body = BlockBody::new_with_coinbase(coinbase, vec![tx(1, 2)]).unwrap();
         let mut resulting = parent.clone();
-        resulting.apply_transaction(&tx(1, 2), network, BlockHeight::new(5), &AlwaysAccept).unwrap();
+        resulting.apply_transaction(&tx(1, 2), network, BlockHeight::new(5), ChainState::default().orchard_anchor(), &AlwaysAccept).unwrap();
         resulting.apply_issuance(Amount::from_units(100), monetary.maximum_supply).unwrap();
         resulting.apply_coinbase_outputs(&[Hash32::new([9; 32])]).unwrap();
         let block_header = header(&body, &resulting);
@@ -1995,7 +1995,7 @@ mod tests {
         let mut resulting = parent.clone();
         for transaction in body.transactions() {
             resulting.apply_transaction(transaction, NetworkId::new([4; 16]),
-                BlockHeight::new(5), &AlwaysAccept).unwrap();
+                BlockHeight::new(5), ChainState::default().orchard_anchor(), &AlwaysAccept).unwrap();
         }
         let header = header(&body, &resulting);
         let validated = validate_block(&header, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept).unwrap();
@@ -2031,7 +2031,7 @@ mod tests {
         let body = BlockBody::new(vec![tx(1, 2)]).unwrap();
         let mut state = parent.clone();
         state.apply_transaction(&tx(1, 2), NetworkId::new([4; 16]),
-            BlockHeight::new(5), &AlwaysAccept).unwrap();
+            BlockHeight::new(5), ChainState::default().orchard_anchor(), &AlwaysAccept).unwrap();
         let valid = header(&body, &state);
         let bad_root = BlockHeader::new(
             NetworkId::new([4; 16]), BlockHeight::new(5), Hash32::new([3; 32]), 1_500,
@@ -2050,7 +2050,7 @@ mod tests {
         let duplicate = BlockBody::new(vec![tx(1, 2), tx(1, 3)]).unwrap();
         let mut duplicate_state = parent.clone();
         duplicate_state.apply_transaction(&tx(1, 2), NetworkId::new([4; 16]),
-            BlockHeight::new(5), &AlwaysAccept).unwrap();
+            BlockHeight::new(5), ChainState::default().orchard_anchor(), &AlwaysAccept).unwrap();
         let dup_header = header(&duplicate, &duplicate_state);
         assert!(matches!(validate_block(&dup_header, &duplicate, context(), 720, &parent, &FixedPow, &AlwaysAccept),
             Err(BlockValidationError::Transaction(_))));
@@ -2062,7 +2062,7 @@ mod tests {
         let body = BlockBody::new(vec![tx(1, 2)]).unwrap();
         let mut resulting = parent.clone();
         resulting.apply_transaction(&tx(1, 2), NetworkId::new([4; 16]),
-            BlockHeight::new(5), &AlwaysAccept).unwrap();
+            BlockHeight::new(5), ChainState::default().orchard_anchor(), &AlwaysAccept).unwrap();
         let header = header(&body, &resulting);
         let validated = validate_block(&header, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept).unwrap();
         assert_eq!(validated.state_changes.len(), 3);
@@ -2086,7 +2086,7 @@ mod tests {
         let body = BlockBody::new(vec![tx(1, 2)]).unwrap();
         let mut resulting = parent.clone();
         resulting.apply_transaction(&tx(1, 2), NetworkId::new([4; 16]),
-            BlockHeight::new(5), &AlwaysAccept).unwrap();
+            BlockHeight::new(5), ChainState::default().orchard_anchor(), &AlwaysAccept).unwrap();
         let header = header(&body, &resulting);
         let validated = validate_block(&header, &body, context(), 720, &parent, &FixedPow, &AlwaysAccept).unwrap();
         let changed_body = BlockBody::new(vec![tx(9, 8)]).unwrap();
@@ -2125,7 +2125,7 @@ mod tests {
         let body = BlockBody::new(vec![tx(1, 2)]).unwrap();
         let mut expected_state = ChainState::default();
         expected_state.apply_transaction(
-            &tx(1, 2), NetworkId::new([4; 16]), BlockHeight::new(5), &AlwaysAccept,
+            &tx(1, 2), NetworkId::new([4; 16]), BlockHeight::new(5), ChainState::default().orchard_anchor(), &AlwaysAccept,
         ).unwrap();
         let header = header(&body, &expected_state);
 
@@ -2159,7 +2159,7 @@ mod tests {
         let body_a = BlockBody::new(vec![tx(1, 2)]).unwrap();
         let mut state_a = ChainState::default();
         state_a.apply_transaction(&tx(1, 2), NetworkId::new([4; 16]),
-            BlockHeight::new(5), &AlwaysAccept).unwrap();
+            BlockHeight::new(5), ChainState::default().orchard_anchor(), &AlwaysAccept).unwrap();
         let header_a = BlockHeader::new(
             NetworkId::new([4; 16]), BlockHeight::new(1), genesis_hash, 1_500,
             body_a.transaction_root().unwrap(), state_a.state_commitment(),
@@ -2183,7 +2183,7 @@ mod tests {
         let body_b = BlockBody::new(vec![tx(3, 4)]).unwrap();
         let mut state_b = ChainState::default();
         state_b.apply_transaction(&tx(3, 4), NetworkId::new([4; 16]),
-            BlockHeight::new(5), &AlwaysAccept).unwrap();
+            BlockHeight::new(5), ChainState::default().orchard_anchor(), &AlwaysAccept).unwrap();
         let harder_target = PowTarget::new([0x7f; 32]);
         let header_b = BlockHeader::new(
             NetworkId::new([4; 16]), BlockHeight::new(1), genesis_hash, 1_500,
@@ -2254,7 +2254,7 @@ mod tests {
         let body = BlockBody::new(vec![tx(1, 2)]).unwrap();
         let mut resulting = parent.clone();
         resulting.apply_transaction(&tx(1, 2), NetworkId::new([4; 16]),
-            BlockHeight::new(5), &AlwaysAccept).unwrap();
+            BlockHeight::new(5), ChainState::default().orchard_anchor(), &AlwaysAccept).unwrap();
         let header = header(&body, &resulting);
         assert_eq!(validate_block(&header, &body, context(), 720, &parent, &FixedPow, &Reject),
             Err(BlockValidationError::Transaction(ApplyError::InvalidProof)));
