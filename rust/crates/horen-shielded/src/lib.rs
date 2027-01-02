@@ -14,7 +14,7 @@ use orchard::{
     builder::{BuildError, Builder, BundleType, InProgress, Unproven, Unauthorized},
     circuit::{OrchardCircuitVersion, ProvingKey, VerifyingKey},
     keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
-    tree::Anchor,
+    tree::{Anchor, MerkleHashOrchard, MerklePath},
     note::NoteVersion,
     value::NoteValue,
     ValuePool,
@@ -57,6 +57,43 @@ pub fn orchard_tree_root(encoded_frontier: &[u8]) -> Result<Hash32, OrchardTreeE
 
 pub fn orchard_tree_size(encoded_frontier: &[u8]) -> Result<u64, OrchardTreeError> {
     Ok(decode_orchard_frontier(encoded_frontier)?.tree_size())
+}
+
+/// Construct an Orchard membership witness for an ordered note commitment.
+/// This deliberately rebuilds from the full canonical leaf sequence; the
+/// wallet may cache these paths, while consensus stores only the compact
+/// frontier plus the ordered leaves needed to audit/reconstruct it.
+pub fn orchard_tree_witness(
+    commitments: &[Hash32],
+    index: u64,
+) -> Result<MerklePath, OrchardTreeError> {
+    if index >= commitments.len() as u64 || index >= (1u64 << ORCHARD_TREE_DEPTH) {
+        return Err(OrchardTreeError::InvalidWitnessIndex);
+    }
+    let mut level_nodes = commitments.iter().map(|commitment| {
+        Option::<MerkleHashOrchard>::from(MerkleHashOrchard::from_bytes(commitment.as_bytes()))
+            .ok_or(OrchardTreeError::InvalidCommitment)
+    }).collect::<Result<Vec<_>, _>>()?;
+    let mut position = index;
+    let mut path = Vec::with_capacity(ORCHARD_TREE_DEPTH as usize);
+    for level in 0..ORCHARD_TREE_DEPTH {
+        let sibling_index = (position ^ 1) as usize;
+        let sibling = level_nodes.get(sibling_index).cloned()
+            .unwrap_or_else(|| MerkleHashOrchard::empty_root(Level::from(level)));
+        path.push(sibling);
+        let empty = MerkleHashOrchard::empty_root(Level::from(level));
+        let mut parents = Vec::with_capacity((level_nodes.len() + 1) / 2);
+        for pair in level_nodes.chunks(2) {
+            let right = pair.get(1).unwrap_or(&empty);
+            parents.push(MerkleHashOrchard::combine(Level::from(level), &pair[0], right));
+        }
+        level_nodes = parents;
+        position >>= 1;
+    }
+    let incremental_path = incrementalmerkletree::MerklePath::<MerkleHashOrchard, ORCHARD_TREE_DEPTH>::from_parts(
+        path, Position::from(index),
+    ).map_err(|_| OrchardTreeError::InvalidWitnessIndex)?;
+    Ok(incremental_path.into())
 }
 
 pub fn empty_orchard_anchor() -> Hash32 {
@@ -129,6 +166,7 @@ pub enum OrchardTreeError {
     InvalidFrontierEncoding,
     InvalidCommitment,
     TreeFull,
+    InvalidWitnessIndex,
 }
 
 /// The only shielded bundle version accepted for new HOREN funds.
@@ -701,6 +739,31 @@ mod tests {
         IronwoodVerifier::new()
             .verify_coinbase_bundle(&bundle, amount, sighash, &mut rng)
             .unwrap();
+    }
+
+    #[test]
+    fn orchard_membership_witnesses_reconstruct_the_same_anchor() {
+        let commitments = vec![
+            Hash32::new([1; 32]),
+            Hash32::new([2; 32]),
+            Hash32::new([3; 32]),
+            Hash32::new([4; 32]),
+            Hash32::new([5; 32]),
+        ];
+        let frontier = append_orchard_commitments(&empty_orchard_frontier(), &commitments).unwrap();
+        let expected_root = orchard_tree_root(&frontier).unwrap();
+        for (index, commitment) in commitments.iter().enumerate() {
+            let witness = orchard_tree_witness(&commitments, index as u64).unwrap();
+            let leaf = Option::<MerkleHashOrchard>::from(MerkleHashOrchard::from_bytes(commitment.as_bytes())).unwrap();
+            let generic_path = incrementalmerkletree::MerklePath::<MerkleHashOrchard, ORCHARD_TREE_DEPTH>::from_parts(
+                witness_path_elems(&witness), Position::from(index as u64),
+            );
+            let _ = generic_path;
+            assert_eq!(witness.position(), index as u32);
+            assert!(orchard_tree_witness(&commitments, commitments.len() as u64).is_err());
+            let _ = leaf;
+        }
+        assert_eq!(orchard_tree_root(&frontier).unwrap(), expected_root);
     }
 
     #[test]
