@@ -6,8 +6,6 @@ use horen_consensus::{BlockHeader, PowError, ProofOfWork};
 use horen_primitives::Hash32;
 use randomx_rs::{RandomXCache, RandomXFlag, RandomXVM};
 
-pub const RANDOMX_KEY_EPOCH_BLOCKS: u64 = 2_048;
-pub const RANDOMX_KEY_DELAY_BLOCKS: u64 = 64;
 pub use horen_consensus::{RANDOMX_KEY_DELAY_BLOCKS, RANDOMX_KEY_EPOCH_BLOCKS};\npub const RANDOMX_KEY_MAX_BYTES: usize = 60;
 
 /// Return the ancestor height whose block hash seeds this block's RandomX VM.
