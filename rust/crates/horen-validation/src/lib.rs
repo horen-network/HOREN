@@ -260,6 +260,8 @@ pub enum BlockValidationError {
     CoinbaseState(ApplyError),
     Monetary(MonetaryError),
     GenesisDescriptor(GenesisDescriptorError),
+    GenesisDescriptorV2(GenesisDescriptorV2Error),
+    GenesisNetworkMismatch,
     Issuance(IssuanceError),
 }
 
