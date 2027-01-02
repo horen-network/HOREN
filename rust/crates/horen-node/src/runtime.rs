@@ -72,7 +72,7 @@ pub async fn run(config: NodeConfig) -> Result<()> {
         let address: Multiaddr = raw
             .parse()
             .with_context(|| format!("invalid bootstrap address {address}", address = raw))?;
-        let key = address.to_string();
+        let key = address.to_string().split("/p2p/").next().unwrap_or_default().to_owned();
         bootstrap_retry.insert(key, (1, Instant::now()));
         match swarm.dial(address.clone()) {
             Ok(()) => info!(%address, "dialing bootstrap peer"),
@@ -168,7 +168,7 @@ pub async fn run(config: NodeConfig) -> Result<()> {
                     }
                     SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
                         let remote_multiaddr = endpoint.get_remote_address().clone();
-                        let remote_address = remote_multiaddr.to_string();
+                        let remote_address = remote_multiaddr.to_string().split("/p2p/").next().unwrap_or_default().to_owned();
                         swarm.behaviour_mut().discovery.add_address(&peer_id, remote_multiaddr);
                         connected_bootstrap.insert(remote_address.clone());
                         peer_addresses.insert(peer_id.clone(), remote_address);
