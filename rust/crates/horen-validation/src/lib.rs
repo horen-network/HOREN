@@ -306,7 +306,7 @@ impl ValidatedBlock {
             {
                 return Err(StorageBuildError::InvalidGenesisParent);
             }
-        } else if parent != Some(header.previous_block()) || parent_cumulative_work == [0; 32] {
+        } else if parent != Some(header.previous_block()) {
             return Err(StorageBuildError::ParentMismatch);
         }
 
