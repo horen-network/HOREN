@@ -10,10 +10,13 @@ use horen_consensus::{
     MAXIMUM_SUPPLY, FOUNDER_ALLOCATION,
 };
 use horen_pow::{mine_header_with, RandomXEngine};
-use horen_primitives::{BlockHeight, NetworkId};
-use horen_protocol::CoinbaseTransaction;
+use horen_primitives::{Amount, BlockHeight, NetworkId};
+use horen_protocol::{CoinbaseTransaction, ShieldedTransaction};
 use horen_shielded::{
-    create_local_testnet_founder, prepare_local_testnet_coinbase_for_secret,
+    bundle_public_effects, create_local_testnet_founder, decode_ironwood_bundle,
+    decrypt_ironwood_outputs, new_ironwood_transaction_builder_at, note_value_from_amount,
+    orchard_tree_witness, prepare_local_testnet_coinbase_for_secret,
+    testnet_full_viewing_key, testnet_incoming_viewing_key, testnet_spend_authorizing_key,
     IronwoodProver,
 };
 use horen_storage::ChainStore;
@@ -96,7 +99,7 @@ fn create_local_testnet(config_path: &Path) -> Result<()> {
     );
     let descriptor_commitment = descriptor.descriptor_commitment()
         .map_err(|error| anyhow::anyhow!("invalid local Genesis descriptor: {error:?}"))?;
-    let founder_proof = prover.prove_prepared_coinbase(
+    let founder_proof_bytes = prover.prove_prepared_coinbase(
         pending_founder,
         network_id,
         descriptor_commitment,
@@ -170,69 +173,197 @@ fn create_local_testnet(config_path: &Path) -> Result<()> {
     drop(store2);
 
     println!("Generating a real shielded miner coinbase proof and mining the first RandomX block...");
-    let (pending_reward, reward_commitment) =
+    let (pending_reward1, reward_commitment1) =
         prepare_local_testnet_coinbase_for_secret(
             &prover, founder_secret, INITIAL_MINER_SUBSIDY, &mut rng,
-        ).map_err(|error| anyhow::anyhow!("cannot prepare local miner output: {error:?}"))?;
-    let reward_proof = prover.prove_prepared_coinbase(
-        pending_reward,
+        ).map_err(|error| anyhow::anyhow!("cannot prepare height-one miner output: {error:?}"))?;
+    let reward_proof1 = prover.prove_prepared_coinbase(
+        pending_reward1,
         network_id,
         descriptor_commitment,
         BlockHeight::new(1),
         INITIAL_MINER_SUBSIDY,
         &mut rng,
-    ).map_err(|error| anyhow::anyhow!("cannot prove local miner reward: {error:?}"))?;
-    let miner_coinbase = CoinbaseTransaction::new(
+    ).map_err(|error| anyhow::anyhow!("cannot prove height-one miner reward: {error:?}"))?;
+    let miner_coinbase1 = CoinbaseTransaction::new(
         network_id,
         BlockHeight::new(1),
-        vec![reward_commitment],
-        reward_proof,
-    ).map_err(|error| anyhow::anyhow!("cannot construct local miner coinbase: {error:?}"))?;
-    let body = BlockBody::new_with_coinbase(miner_coinbase, Vec::new())
-        .map_err(|error| anyhow::anyhow!("cannot construct local block body: {error:?}"))?;
-    let mut next_state = genesis_state;
-    next_state.apply_issuance(INITIAL_MINER_SUBSIDY, MAXIMUM_SUPPLY)
-        .map_err(|error| anyhow::anyhow!("local miner issuance rejected: {error:?}"))?;
-    next_state.apply_coinbase_outputs(&[reward_commitment])
-        .map_err(|error| anyhow::anyhow!("local miner output rejected: {error:?}"))?;
-    // Release the large proving key before initializing the memory-heavy RandomX VM.
-    drop(prover);
-    let header = BlockHeader::new(
+        vec![reward_commitment1],
+        reward_proof1,
+    ).map_err(|error| anyhow::anyhow!("cannot construct height-one coinbase: {error:?}"))?;
+    let body1 = BlockBody::new_with_coinbase(miner_coinbase1, Vec::new())
+        .map_err(|error| anyhow::anyhow!("cannot construct height-one body: {error:?}"))?;
+    let mut state_after_block1 = genesis_state;
+    state_after_block1.apply_issuance(INITIAL_MINER_SUBSIDY, MAXIMUM_SUPPLY)
+        .map_err(|error| anyhow::anyhow!("height-one issuance rejected: {error:?}"))?;
+    state_after_block1.apply_coinbase_outputs(&[reward_commitment1])
+        .map_err(|error| anyhow::anyhow!("height-one miner output rejected: {error:?}"))?;
+
+    // Build a real private transfer from the immediately spendable Genesis
+    // founder note. Its anchor is the parent state after height one.
+    let fvk = testnet_full_viewing_key(founder_secret)
+        .context("local testnet founder key cannot be decoded")?;
+    let ivk = testnet_incoming_viewing_key(founder_secret)
+        .context("local testnet incoming viewing key cannot be derived")?;
+    let founder_notes = decrypt_ironwood_outputs(&founder_proof_bytes, &[ivk])
+        .map_err(|error| anyhow::anyhow!("cannot scan local Genesis founder note: {error:?}"))?;
+    let founder_note = founder_notes.first()
+        .context("local founder proof did not decrypt to a founder note")?
+        .note.clone();
+    let founder_address = founder_notes[0].recipient.clone();
+    let founder_position = state_after_block1.note_position(&founder_commitment)
+        .context("Genesis founder commitment is missing from the Orchard tree")?;
+    let founder_witness = orchard_tree_witness(
+        state_after_block1.note_commitments(), founder_position,
+    ).map_err(|error| anyhow::anyhow!("cannot construct founder Orchard witness: {error:?}"))?;
+    let fee = Amount::from_units(1_000);
+    let transfer_amount = Amount::from_units(
+        FOUNDER_ALLOCATION.units().checked_sub(fee.units())
+            .context("local private transfer fee exceeds founder allocation")?,
+    );
+    let mut transaction_builder = new_ironwood_transaction_builder_at(
+        state_after_block1.orchard_anchor(),
+    ).map_err(|error| anyhow::anyhow!("cannot initialize private transaction builder: {error:?}"))?;
+    transaction_builder.add_spend(fvk, founder_note, founder_witness)
+        .map_err(|error| anyhow::anyhow!("cannot add founder note spend: {error:?}"))?;
+    transaction_builder.add_output(
+        None,
+        founder_address,
+        note_value_from_amount(transfer_amount)
+            .map_err(|error| anyhow::anyhow!("private transfer amount is invalid: {error:?}"))?,
+        [0u8; 512],
+    ).map_err(|error| anyhow::anyhow!("cannot add private transfer output: {error:?}"))?;
+    let ask = testnet_spend_authorizing_key(founder_secret)
+        .context("local testnet spend authorizing key cannot be derived")?;
+    let private_proof = prover.prove_transaction(
+        transaction_builder,
+        network_id,
+        descriptor_commitment,
+        BlockHeight::new(100),
+        &[ask],
+        &mut rng,
+    ).map_err(|error| anyhow::anyhow!("cannot generate local private transaction proof: {error:?}"))?
+        .context("local private transaction builder produced no bundle")?;
+    let private_bundle = decode_ironwood_bundle(&private_proof)
+        .map_err(|error| anyhow::anyhow!("generated private transaction bundle is invalid: {error:?}"))?;
+    let (private_nullifiers, private_outputs) = bundle_public_effects(&private_bundle);
+    let private_transaction = ShieldedTransaction::new(
+        network_id,
+        BlockHeight::new(100),
+        fee,
+        private_nullifiers,
+        private_outputs,
+        private_proof,
+    ).map_err(|error| anyhow::anyhow!("cannot construct local private transaction envelope: {error:?}"))?;
+
+    let miner_claim2 = Amount::from_units(
+        INITIAL_MINER_SUBSIDY.units().checked_add(fee.units())
+            .context("height-two miner claim overflow")?,
+    );
+    let (pending_reward2, reward_commitment2) =
+        prepare_local_testnet_coinbase_for_secret(
+            &prover, founder_secret, miner_claim2, &mut rng,
+        ).map_err(|error| anyhow::anyhow!("cannot prepare height-two miner output: {error:?}"))?;
+    let reward_proof2 = prover.prove_prepared_coinbase(
+        pending_reward2,
+        network_id,
+        descriptor_commitment,
+        BlockHeight::new(2),
+        miner_claim2,
+        &mut rng,
+    ).map_err(|error| anyhow::anyhow!("cannot prove height-two miner reward: {error:?}"))?;
+    let miner_coinbase2 = CoinbaseTransaction::new(
+        network_id,
+        BlockHeight::new(2),
+        vec![reward_commitment2],
+        reward_proof2,
+    ).map_err(|error| anyhow::anyhow!("cannot construct height-two coinbase: {error:?}"))?;
+    let body2 = BlockBody::new_with_coinbase(miner_coinbase2, vec![private_transaction.clone()])
+        .map_err(|error| anyhow::anyhow!("cannot construct height-two body: {error:?}"))?;
+    let mut state_after_block2 = state_after_block1.clone();
+    state_after_block2.apply_issuance(INITIAL_MINER_SUBSIDY, MAXIMUM_SUPPLY)
+        .map_err(|error| anyhow::anyhow!("height-two issuance rejected: {error:?}"))?;
+    state_after_block2.apply_coinbase_outputs(&[reward_commitment2])
+        .map_err(|error| anyhow::anyhow!("height-two miner output rejected: {error:?}"))?;
+    state_after_block2.apply_transaction(
+        &private_transaction,
+        network_id,
+        BlockHeight::new(2),
+        state_after_block1.orchard_anchor(),
+        &verifier,
+    ).map_err(|error| anyhow::anyhow!("local private transaction state transition rejected: {error:?}"))?;
+
+    let header1 = BlockHeader::new(
         network_id,
         BlockHeight::new(1),
         genesis_id,
         timestamp.saturating_add(120),
-        body.transaction_root().map_err(|error| anyhow::anyhow!("cannot compute local transaction root: {error:?}"))?,
-        next_state.state_commitment(),
+        body1.transaction_root().map_err(|error| anyhow::anyhow!("cannot compute height-one transaction root: {error:?}"))?,
+        state_after_block1.state_commitment(),
         INITIAL_POW_TARGET,
         0,
     );
+    let header2_timestamp = timestamp.saturating_add(240);
+    let body2_root = body2.transaction_root()
+        .map_err(|error| anyhow::anyhow!("cannot compute height-two transaction root: {error:?}"))?;
+    let state2_root = state_after_block2.state_commitment();
+
+    // Release the large proving key before initializing the memory-heavy RandomX VM.
+    drop(prover);
+    println!("Mining two RandomX blocks; height two contains a real Orchard private transfer...");
     let pow = RandomXEngine::new(&bootstrap_key)
         .map_err(|error| anyhow::anyhow!("cannot initialize local RandomX engine: {error:?}"))?;
-    let mined = mine_header_with(header, &pow, 1_000_000)
-        .map_err(|error| anyhow::anyhow!("local RandomX mining failed: {error:?}"))?
-        .context("local RandomX miner exhausted one million nonce attempts")?;
-    let outcome = validate_and_store_block_with_derived_context_v2(
+    let mined1 = mine_header_with(header1, &pow, 1_000_000)
+        .map_err(|error| anyhow::anyhow!("height-one RandomX mining failed: {error:?}"))?
+        .context("height-one RandomX miner exhausted one million nonce attempts")?;
+    let outcome1 = validate_and_store_block_with_derived_context_v2(
         &store1,
-        &mined.header,
-        &body,
+        &mined1.header,
+        &body1,
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
         &descriptor,
         &pow,
         &verifier,
         &verifier,
-    ).map_err(|error| anyhow::anyhow!("locally mined block failed full consensus validation: {error:?}"))?;
-    if !outcome.activated {
-        bail!("locally mined first block did not activate");
+    ).map_err(|error| anyhow::anyhow!("height-one block failed full consensus validation: {error:?}"))?;
+    if !outcome1.activated {
+        bail!("locally mined height-one block did not activate");
     }
 
-    println!("Local HOREN testnet created with real Orchard proofs and one mined RandomX block.");
+    let header2 = BlockHeader::new(
+        network_id,
+        BlockHeight::new(2),
+        outcome1.hash,
+        header2_timestamp,
+        body2_root,
+        state2_root,
+        INITIAL_POW_TARGET,
+        0,
+    );
+    let mined2 = mine_header_with(header2, &pow, 1_000_000)
+        .map_err(|error| anyhow::anyhow!("height-two RandomX mining failed: {error:?}"))?
+        .context("height-two RandomX miner exhausted one million nonce attempts")?;
+    let outcome2 = validate_and_store_block_with_derived_context_v2(
+        &store1,
+        &mined2.header,
+        &body2,
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+        &descriptor,
+        &pow,
+        &verifier,
+        &verifier,
+    ).map_err(|error| anyhow::anyhow!("height-two shielded block failed full consensus validation: {error:?}"))?;
+    if !outcome2.activated {
+        bail!("locally mined height-two shielded block did not activate");
+    }
+
+    println!("Local HOREN testnet created with a real Orchard Genesis, two RandomX blocks, and a private transfer in height two.");
     println!("Genesis: {genesis_id}");
     println!("Node 1 config: {}", config1_path.display());
     println!("Node 2 config: {}", config2_path.display());
     println!("Node 1 peer: {node1_peer}");
     println!("Founder testnet key: {} (testnet only; do not reuse for production)", data1.join("founder-testnet-key.hex").display());
-    println!("Start scripts/run-local-testnet.sh to launch both loopback nodes and verify Node 2 synchronization.");
+    println!("Start scripts/run-local-testnet.sh to launch both loopback nodes, sync both blocks, and verify Node 2.");
     Ok(())
 }
 
