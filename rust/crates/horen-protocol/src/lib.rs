@@ -14,8 +14,8 @@ use horen_primitives::{Amount, BlockHeight, Hash32, NetworkId};
 pub const TRANSACTION_VERSION: u16 = 1;
 pub const MAX_NULLIFIERS: usize = 64;
 pub const MAX_OUTPUT_COMMITMENTS: usize = 64;
-pub const MAX_PROOF_BYTES: usize = 65_536;
-pub const MAX_ENCODED_TRANSACTION_BYTES: usize = 69_682;
+pub const MAX_PROOF_BYTES: usize = 1_000_000;
+pub const MAX_ENCODED_TRANSACTION_BYTES: usize = 1_004_146;
 
 /// Canonical shielded transaction envelope. Amounts and recipients are not
 /// exposed in this public envelope; the proof is opaque to this crate.
@@ -125,7 +125,9 @@ impl ShieldedTransaction {
         Ok(())
     }
 
-    /// Canonical v1 encoding: all integers are little-endian.
+    /// Canonical v1 envelope encoding: all integers are little-endian. The
+    /// proof field contains one canonical Ironwood V3 bundle encoded using
+    /// the v6 bundle component grammar; it is not an opaque application blob.
     pub fn encode(&self) -> Result<Vec<u8>, TransactionError> {
         self.validate_structure()?;
 
