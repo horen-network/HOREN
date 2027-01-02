@@ -1540,9 +1540,9 @@ mod tests {
             Hash32::new([5; 32]),
         );
         let founder_coinbase = CoinbaseTransaction::new(
-            NetworkId::new([4; 16]),
+            NetworkId::new([1; 16]),
             BlockHeight::new(0),
-            vec![Hash32::new([8; 32])],
+            vec![Hash32::new([5; 32])],
             vec![1, 2, 3, 4],
         ).unwrap();
         let built = build_genesis_v2(
