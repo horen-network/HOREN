@@ -70,6 +70,15 @@ pub async fn run(config: NodeConfig) -> Result<()> {
     let chain_path = config.data_dir.join("chain.redb");
     let chain_store = ChainStore::open(&chain_path)
         .with_context(|| format!("cannot open chain database {}", chain_path.display()))?;
+    let storage_audit = chain_store.audit_storage_integrity()
+        .context("chain database integrity audit failed; refusing to start on inconsistent storage")?;
+    info!(
+        blocks = storage_audit.blocks,
+        canonical_blocks = storage_audit.canonical_blocks,
+        state_entries = storage_audit.state_entries,
+        undo_records = storage_audit.undo_records,
+        "chain database integrity audit passed"
+    );
 
     let mut swarm = build_swarm(identity, network.network_id(), network.genesis_hash())
         .context("cannot construct authenticated libp2p swarm")?;
